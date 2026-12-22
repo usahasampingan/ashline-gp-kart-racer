@@ -1,0 +1,1 @@
+{"description":"ASHLINE GP — volcanic kart racer: 6 tracks, 8 karts, 12 items, Core Heat + Vent Purge.","name":"ashline-gp-kart-racer","private":true,"scripts":{"serve":"node serve.ts","verify":"node scripts/verify_kart_engine.mjs"},"type":"module"}
