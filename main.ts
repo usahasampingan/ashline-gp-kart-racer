@@ -12,7 +12,7 @@
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
+import { closeSync, lstatSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
@@ -20,6 +20,103 @@ import { DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES, DossierError, GAME_PATH_MAX_BYTE
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+
+// ASHLINE GP ships exactly four screenshots (cover, garage, championship,
+// survival) and each one must stay inside the scorer's per-image cap. The
+// dossier caps further down reuse these same two numbers, so the preflight
+// below and buildDossier can never disagree about what is allowed.
+const EXPECTED_SCREENSHOTS = 4;
+const SCREENSHOT_MAX_BYTES = 262144;
+
+type ShotInfo = { name: string; bytes: number };
+type PreflightReport = {
+  problems: string[];
+  indexBytes: number;
+  shots: ShotInfo[];
+};
+
+/**
+ * Look at the entry beside this file before anything is copied anywhere.
+ * The point is a fast, readable failure on a broken checkout — a missing
+ * page or a screenshot that grew past its cap — instead of a dossier
+ * refusal after the copy. A healthy entry reports no problems and hands
+ * back the sizes the ready summary prints at the end.
+ */
+function inspectAshlineEntry(root: string): PreflightReport {
+  const problems: string[] = [];
+  let indexBytes = 0;
+  const shots: ShotInfo[] = [];
+
+  const indexPath = join(root, 'game', 'index.html');
+  try {
+    const st = statSync(indexPath);
+    if (!st.isFile()) {
+      problems.push('game/index.html exists but is not a regular file');
+    } else if (st.size === 0) {
+      problems.push('game/index.html is empty; the browser would open a blank page');
+    } else if (st.size > INDEX_HTML_MAX_BYTES) {
+      problems.push(
+        `game/index.html is ${st.size} bytes, over the ${INDEX_HTML_MAX_BYTES}-byte cap`,
+      );
+    } else {
+      indexBytes = st.size;
+    }
+  } catch {
+    problems.push('game/index.html is missing; the game has no page to open');
+  }
+
+  const shotsDir = join(root, 'screenshots');
+  let names: string[] = [];
+  try {
+    names = readdirSync(shotsDir)
+      .filter((name) => !name.startsWith('.'))
+      .sort();
+  } catch {
+    problems.push('screenshots/ is missing; the entry needs its four images');
+  }
+  if (names.length > 0 && names.length !== EXPECTED_SCREENSHOTS) {
+    problems.push(
+      `screenshots/ holds ${names.length} files (${names.join(', ')}); ` +
+        `ASHLINE GP ships exactly ${EXPECTED_SCREENSHOTS}`,
+    );
+  }
+  for (const name of names) {
+    if (!/\.(jpe?g|png)$/i.test(name)) {
+      problems.push(`screenshots/${name} is not a JPEG or PNG image`);
+      continue;
+    }
+    let bytes = 0;
+    try {
+      const st = statSync(join(shotsDir, name));
+      if (!st.isFile()) {
+        problems.push(`screenshots/${name} is not a regular file`);
+        continue;
+      }
+      bytes = st.size;
+    } catch {
+      problems.push(`screenshots/${name} cannot be read`);
+      continue;
+    }
+    if (bytes === 0) {
+      problems.push(`screenshots/${name} is empty`);
+    } else if (bytes > SCREENSHOT_MAX_BYTES) {
+      problems.push(
+        `screenshots/${name} is ${bytes} bytes, over the ${SCREENSHOT_MAX_BYTES}-byte cap`,
+      );
+    } else {
+      shots.push({ name, bytes });
+    }
+  }
+
+  return { problems, indexBytes, shots };
+}
+
+const preflight = inspectAshlineEntry(here);
+if (preflight.problems.length > 0) {
+  console.error('ASHLINE GP preflight failed; nothing was copied:');
+  for (const problem of preflight.problems) console.error(`  - ${problem}`);
+  process.exit(1);
+}
 
 mkdirSync(out, { recursive: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
@@ -32,7 +129,7 @@ if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), joi
 // screenshots/ and dossier.json).
 const caps: DossierCaps = {
   text_max_bytes: 163840,
-  screenshots: { max: 4, max_bytes: 262144 },
+  screenshots: { max: EXPECTED_SCREENSHOTS, max_bytes: SCREENSHOT_MAX_BYTES },
   game_max_files: 993,
   game_max_bytes: 50331648,
   game_path_max_bytes: 1000,
@@ -42,13 +139,30 @@ try {
     join(out, 'dossier.json'),
     buildDossier(out, caps),
   );
-  console.log('ASHLINE GP entry ready: 6 crater tracks, Core Heat 99°C, Vent Purge — dossier.json written to ' + out);
+  printReadySummary(out, preflight);
 } catch (err) {
   if (!(err instanceof DossierError)) throw err;
   // buildDossier stops at its first refusal; print every one, each path with the cap it is over, and exit 1. The
   // grader keeps a run's output from you, so a local run (above) is where you read this before you submit.
   console.error(refusalReport(out, 'game', caps, err));
   process.exitCode = 1;
+}
+
+/**
+ * One short block on stdout once dossier.json is on disk: what was handed
+ * in, how big the page and the four screenshots are, and where they went.
+ * Sizes come from the preflight pass, so this never re-reads the tree.
+ */
+function printReadySummary(outDir: string, report: PreflightReport): void {
+  const kib = (bytes: number): string => `${(bytes / 1024).toFixed(1)} KiB`;
+  const shotsTotal = report.shots.reduce((sum, shot) => sum + shot.bytes, 0);
+  const shotList = report.shots
+    .map((shot) => `${shot.name} (${kib(shot.bytes)})`)
+    .join(', ');
+  console.log('ASHLINE GP entry ready — 6 crater tracks, Core Heat to 99°C, Vent Purge.');
+  console.log(`  game/index.html: ${report.indexBytes} bytes`);
+  console.log(`  screenshots: ${report.shots.length} images, ${kib(shotsTotal)} total — ${shotList}`);
+  console.log(`  dossier.json written to ${join(outDir, 'dossier.json')}`);
 }
 
 // ---- dossier refusals: this block is the same in every make.fun game and app kit's main.ts ----
