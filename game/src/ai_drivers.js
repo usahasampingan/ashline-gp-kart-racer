@@ -5,13 +5,13 @@
 import { clamp } from './rng.js';
 
 export const AI_DRIVERS = [
-  { id: 'rammer',       name: 'BRUNO',  title: 'The Rammer',       kart: 7, skill: 0.90, aggression: 0.95, heat_dare: 0.75, drift_love: 0.35, item_patience: 0.3, line_offset: 0.0 },
-  { id: 'apex',         name: 'KEIKO',  title: 'Apex-Drifter',     kart: 6, skill: 0.97, aggression: 0.45, heat_dare: 0.8,  drift_love: 0.95, item_patience: 0.6, line_offset: 0.0 },
+  { id: 'rammer',       name: 'BRUNO',  title: 'The Rammer',       kart: 9, skill: 0.90, aggression: 0.95, heat_dare: 0.75, drift_love: 0.35, item_patience: 0.3, line_offset: 0.0 },
+  { id: 'apex',         name: 'KEIKO',  title: 'Apex-Drifter',     kart: 8, skill: 0.97, aggression: 0.45, heat_dare: 0.8,  drift_love: 0.95, item_patience: 0.6, line_offset: 0.0 },
   { id: 'hoarder',      name: 'IGNIS',  title: 'Heat-Hoarder',     kart: 1, skill: 0.93, aggression: 0.5,  heat_dare: 0.99, drift_love: 0.6,  item_patience: 0.8, line_offset: 0.1 },
   { id: 'sniper',       name: 'VERA',   title: 'Item-Sniper',      kart: 4, skill: 0.92, aggression: 0.7,  heat_dare: 0.65, drift_love: 0.45, item_patience: 0.95, line_offset: -0.15 },
   { id: 'blocker',      name: 'OTTO',   title: 'The Blocker',      kart: 3, skill: 0.89, aggression: 0.8,  heat_dare: 0.6,  drift_love: 0.3,  item_patience: 0.5, line_offset: 0.0 },
-  { id: 'slipstreamer', name: 'NIA',    title: 'Slipstreamer',     kart: 5, skill: 0.94, aggression: 0.4,  heat_dare: 0.7,  drift_love: 0.55, item_patience: 0.55, line_offset: 0.05 },
-  { id: 'risktaker',    name: 'RUE',    title: 'Risk-Taker',       kart: 2, skill: 0.91, aggression: 0.85, heat_dare: 0.92, drift_love: 0.8,  item_patience: 0.25, line_offset: -0.05 },
+  { id: 'slipstreamer', name: 'NIA',    title: 'Slipstreamer',     kart: 11, skill: 0.94, aggression: 0.4,  heat_dare: 0.7,  drift_love: 0.55, item_patience: 0.55, line_offset: 0.05 },
+  { id: 'risktaker',    name: 'RUE',    title: 'Risk-Taker',       kart: 10, skill: 0.91, aggression: 0.85, heat_dare: 0.92, drift_love: 0.8,  item_patience: 0.25, line_offset: -0.05 },
   { id: 'steady',       name: 'MOSS',   title: 'Steady Eddie',     kart: 0, skill: 0.95, aggression: 0.3,  heat_dare: 0.55, drift_love: 0.5,  item_patience: 0.7, line_offset: 0.12 },
 ];
 

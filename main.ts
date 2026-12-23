@@ -1,7 +1,7 @@
 // ASHLINE GP — volcanic kart racer entry (Node 22, standard library only).
 // The game in game/ is plain static files a desktop browser loads offline
 // (game/index.html and its ES modules, no library and no network request):
-// race six crater tracks around a live caldera, where Core Heat climbs toward
+// race ten crater tracks around a live caldera, where Core Heat climbs toward
 // 99°C as you push the kart, and a timed Vent Purge dumps the heat for a boost
 // instead of a blowout. This program hands the entry in: it copies game/ and
 // screenshots/ from beside this file to /output and writes /output/dossier.json,
@@ -159,7 +159,7 @@ function printReadySummary(outDir: string, report: PreflightReport): void {
   const shotList = report.shots
     .map((shot) => `${shot.name} (${kib(shot.bytes)})`)
     .join(', ');
-  console.log('ASHLINE GP entry ready — 6 crater tracks, Core Heat to 99°C, Vent Purge.');
+  console.log('ASHLINE GP entry ready — 10 tracks, 12 karts, 20 items, 6 modes, Core Heat to 99°C, Vent Purge.');
   console.log(`  game/index.html: ${report.indexBytes} bytes`);
   console.log(`  screenshots: ${report.shots.length} images, ${kib(shotsTotal)} total — ${shotList}`);
   console.log(`  dossier.json written to ${join(outDir, 'dossier.json')}`);

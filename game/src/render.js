@@ -382,6 +382,13 @@ export function draw_race_view(ctx, vp, state, focus, time, fx) {
       ctx.fillStyle = '#241d24'; ctx.beginPath(); ctx.arc(s.x, s.y - mw * 0.3, mw * 0.5, 0, 7); ctx.fill();
       ctx.fillStyle = (Math.sin(time * 9) > 0 ? '#ff3a2a' : '#7a1408');
       ctx.beginPath(); ctx.arc(s.x, s.y - mw * 0.55, mw * 0.16, 0, 7); ctx.fill();
+    } else if (item.kind === 'anchor') {
+      const aw = s.w * 0.3; if (aw < 3) continue;
+      ctx.strokeStyle = '#5c8ce8'; ctx.lineWidth = Math.max(2, aw * 0.14);
+      ctx.beginPath(); ctx.moveTo(s.x, s.y - aw * 1.1); ctx.lineTo(s.x, s.y - aw * 0.15);
+      ctx.moveTo(s.x - aw * 0.4, s.y - aw * 0.85); ctx.lineTo(s.x + aw * 0.4, s.y - aw * 0.85);
+      ctx.moveTo(s.x - aw * 0.55, s.y - aw * 0.45); ctx.quadraticCurveTo(s.x, s.y + aw * 0.1, s.x + aw * 0.55, s.y - aw * 0.45);
+      ctx.stroke();
     } else if (item.kind === 'ashscreen') {
       const aw = s.w * 1.1; if (aw < 6) continue;
       ctx.fillStyle = 'rgba(154,163,173,0.5)';
@@ -504,6 +511,37 @@ function draw_hazard(ctx, s, hz, time, state) {
     ctx.fillStyle = hz.kind === 'crate' ? '#8c6a4a' : '#3a343c';
     if (hz.kind === 'crate') { ctx.fillRect(s.x - w / 2, s.y - w, w, w); ctx.strokeStyle = '#5c4630'; ctx.lineWidth = Math.max(1.5, w * 0.06); ctx.strokeRect(s.x - w / 2, s.y - w, w, w); }
     else { ctx.beginPath(); ctx.arc(s.x, s.y - w * 0.42, w * 0.52, 0, 7); ctx.fill(); ctx.fillStyle = '#554c58'; ctx.beginPath(); ctx.arc(s.x - w * 0.14, s.y - w * 0.6, w * 0.2, 0, 7); ctx.fill(); }
+  } else if (hz.kind === 'crusher') {
+    // foundry piston: gantry + block that slams on the hazard cycle
+    const drop = active ? 0 : w * 0.9;
+    ctx.fillStyle = '#4a3428';
+    ctx.fillRect(s.x - w * 0.7, s.y - w * 1.9, w * 0.16, w * 1.9);
+    ctx.fillRect(s.x + w * 0.54, s.y - w * 1.9, w * 0.16, w * 1.9);
+    ctx.fillRect(s.x - w * 0.7, s.y - w * 1.9, w * 1.4, w * 0.18);
+    ctx.fillStyle = '#8c6a4a'; ctx.fillRect(s.x - w * 0.5, s.y - w * 1.72 + drop, w, w * 0.72);
+    ctx.fillStyle = '#ffb02a'; ctx.fillRect(s.x - w * 0.5, s.y - w * 1.1 + drop, w, w * 0.1);
+  } else if (hz.kind === 'tidal') {
+    ctx.fillStyle = active ? 'rgba(55,200,200,0.75)' : 'rgba(55,200,200,0.3)';
+    ctx.beginPath(); ctx.ellipse(s.x, s.y - w * 0.08, w * 0.95, w * 0.22, 0, 0, 7); ctx.fill();
+    ctx.strokeStyle = '#e8f6ff'; ctx.lineWidth = Math.max(1.5, w * 0.05);
+    ctx.beginPath(); ctx.ellipse(s.x, s.y - w * 0.14, w * 0.6, w * 0.13, 0, Math.PI, 7); ctx.stroke();
+  } else if (hz.kind === 'iceslick') {
+    ctx.fillStyle = 'rgba(191,230,255,0.8)';
+    ctx.beginPath(); ctx.ellipse(s.x, s.y - w * 0.05, w * 0.9, w * 0.2, 0, 0, 7); ctx.fill();
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = Math.max(1, w * 0.04);
+    ctx.beginPath(); ctx.moveTo(s.x - w * 0.6, s.y - w * 0.08); ctx.lineTo(s.x + w * 0.1, s.y - w * 0.16);
+    ctx.lineTo(s.x + w * 0.65, s.y - w * 0.06); ctx.stroke();
+  } else if (hz.kind === 'lightning') {
+    if (active) {
+      ctx.strokeStyle = '#f2d13a'; ctx.lineWidth = Math.max(2, w * 0.09); ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(s.x + w * 0.15, s.y - w * 2.2); ctx.lineTo(s.x - w * 0.25, s.y - w * 1.1);
+      ctx.lineTo(s.x + w * 0.05, s.y - w * 1.05); ctx.lineTo(s.x - w * 0.1, s.y);
+      ctx.stroke();
+    } else { // charge ring telegraphs the strike
+      ctx.strokeStyle = 'rgba(242,209,58,0.8)'; ctx.lineWidth = Math.max(1.5, w * 0.05);
+      ctx.beginPath(); ctx.ellipse(s.x, s.y - w * 0.05, w * 0.55, w * 0.14, 0, 0, 7); ctx.stroke();
+    }
   } else if (hz.kind === 'crack') {
     ctx.strokeStyle = '#c83ae8'; ctx.lineWidth = Math.max(2, w * 0.07);
     ctx.beginPath();

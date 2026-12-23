@@ -86,7 +86,8 @@ function start_race(track_index) {
   }
   app.race = create_race({
     track: built_tracks[track_index], mode, seed: seed + track_index * 131,
-    laps: mode === 'survival' ? 99 : 3, player_kart: app.kart, upgrades: app.upgrades,
+    laps: (mode === 'survival' || mode === 'elimination') ? 99 : 3,
+    player_kart: app.kart, upgrades: app.upgrades,
     humans: mode === 'versus' ? 2 : 1, ghost,
   });
   app.track = track_index;
@@ -98,7 +99,7 @@ function start_mode() {
   if (app.mode === 'grandprix') {
     app.champ = new_championship(app.cup);
     start_race(app.champ.cup.tracks[0]);
-  } else if (app.mode === 'survival' || app.mode === 'timetrial' || app.mode === 'single' || app.mode === 'versus') {
+  } else if (['survival', 'elimination', 'timetrial', 'single', 'versus'].includes(app.mode)) {
     app.screen = 'track';
   }
 }
@@ -144,6 +145,7 @@ function handle_events(events) {
   const you = app.race.racers.find(r => r.id === 'you');
   for (const e of events) {
     if (e.type === 'go') { sfx.countdown(true); flash('GO!', '#37e8a8'); }
+    if (e.type === 'eliminated') flash(e.kart === you ? 'ELIMINATED!' : e.kart.name + ' ELIMINATED!', '#ff5a3a');
     if (e.kart !== you) continue;
     if (e.type === 'item_box') { sfx.item_box(); flash(e.item.name.toUpperCase() + '!', e.item.color); }
     if (e.type === 'item_use') sfx.item_use();
@@ -168,7 +170,7 @@ function draw_title() {
     { sky_offset: app.time * 14, cloud_grow: 0.62, force_sparks: true, spark_tier: 2 });
   title_text('ASHLINE GP', 128, 118, '#ffd92a');
   title_text('OUTRUN THE ERUPTION AT 99°C', 198, 40, '#fff');
-  title_text('6 tracks · 8 karts · 12 items · vent-purge your rivals', 242, 27, '#ffd9a0');
+  title_text('10 tracks · 12 karts · 20 items · 6 modes · vent-purge your rivals', 242, 27, '#ffd9a0');
   button(W / 2 - 190, 470, 380, 72, '▶  RACE', () => { app.screen = 'mode'; }, { size: 36 });
   button(W / 2 - 190, 558, 380, 58, 'GARAGE — KARTS & UPGRADES', () => { app.screen = 'garage'; app.garage_return = 'title'; }, { size: 23 });
   button(W / 2 - 190, 630, 380, 58, 'HOW TO PLAY', () => { app.screen = 'help'; }, { size: 23 });
@@ -192,18 +194,18 @@ function draw_mode() {
   draw_backdrop(ctx, W, H, built_tracks[2], 300, 0.4, app.time);
   title_text('CHOOSE YOUR ESCAPE', 78, 56, '#ffd92a');
   MODES.forEach((m, i) => {
-    const y = 140 + i * 108;
+    const y = 124 + i * 88;
     const sel = app.mode === m.id;
-    panel(240, y, 800, 94, sel ? 0.9 : 0.72);
-    if (sel) { ctx.strokeStyle = '#ffd92a'; ctx.lineWidth = 3.5; round_rect(ctx, 240, y, 800, 94, 18); ctx.stroke(); }
+    panel(240, y, 800, 78, sel ? 0.9 : 0.72);
+    if (sel) { ctx.strokeStyle = '#ffd92a'; ctx.lineWidth = 3.5; round_rect(ctx, 240, y, 800, 78, 18); ctx.stroke(); }
     ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-    ctx.font = '900 36px system-ui, sans-serif'; ctx.fillStyle = '#fff';
-    ctx.fillText(m.name, 278, y + 32);
-    ctx.font = '700 22px system-ui, sans-serif'; ctx.fillStyle = '#ffb02a';
-    ctx.fillText(m.tag, 278, y + 68);
-    ctx.font = '600 21px system-ui, sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    ctx.textAlign = 'right'; ctx.fillText(m.desc, 1002, y + 48);
-    if (mouse.x >= 240 && mouse.x <= 1040 && mouse.y >= y && mouse.y <= y + 94 && mouse.clicked) {
+    ctx.font = '900 32px system-ui, sans-serif'; ctx.fillStyle = '#fff';
+    ctx.fillText(m.name, 278, y + 26);
+    ctx.font = '700 20px system-ui, sans-serif'; ctx.fillStyle = '#ffb02a';
+    ctx.fillText(m.tag, 278, y + 57);
+    ctx.font = '600 19px system-ui, sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.textAlign = 'right'; ctx.fillText(m.desc, 1002, y + 40);
+    if (mouse.x >= 240 && mouse.x <= 1040 && mouse.y >= y && mouse.y <= y + 78 && mouse.clicked) {
       app.mode = m.id; sfx.click();
     }
   });
@@ -228,42 +230,42 @@ function stat_bar(x, y, w, label, val, color) {
 
 function draw_garage() {
   draw_backdrop(ctx, W, H, built_tracks[3], 700, 0.3, app.time);
-  title_text('GARAGE — PICK YOUR KART', 56, 50, '#ffd92a');
+  title_text('GARAGE — 12 KARTS · 20 ITEMS', 50, 50, '#ffd92a');
   KARTS.forEach((kart, i) => {
-    const col = i % 4, row = Math.floor(i / 4);
-    const x = 42 + col * 306, y = 104 + row * 252, w = 288, h = 238;
+    const col = i % 6, row = Math.floor(i / 6);
+    const x = 28 + col * 206, y = 92 + row * 246, w = 196, h = 236;
     const sel = app.kart === i;
     panel(x, y, w, h, sel ? 0.92 : 0.74);
     if (sel) { ctx.strokeStyle = '#ffd92a'; ctx.lineWidth = 4; round_rect(ctx, x, y, w, h, 18); ctx.stroke(); }
-    draw_kart(ctx, x + w / 2, y + 100, 132, kart, { number: i + 1, flame: sel ? 0.35 : 0.1 });
-    ctx.font = '900 25px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    draw_kart(ctx, x + w / 2, y + 96, 112, kart, { number: i + 1, flame: sel ? 0.35 : 0.1 });
+    ctx.font = '900 19px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = '#fff';
-    ctx.fillText(kart.name.toUpperCase(), x + w / 2, y + 138);
-    stat_bar(x + 26, y + 154, 168, 'SPD', kart.speed, '#ff8c2a');
-    stat_bar(x + 26, y + 174, 168, 'ACC', kart.accel, '#ffd92a');
-    stat_bar(x + 26, y + 194, 168, 'GRP', kart.grip, '#37c8e8');
+    ctx.fillText(kart.name.toUpperCase(), x + w / 2, y + 132);
+    stat_bar(x + 14, y + 148, 112, 'SPD', kart.speed, '#ff8c2a');
+    stat_bar(x + 14, y + 168, 112, 'ACC', kart.accel, '#ffd92a');
+    stat_bar(x + 14, y + 188, 112, 'GRP', kart.grip, '#37c8e8');
     // heat capacity pips, fully inside the card with padding to spare
     ctx.font = '800 15px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    ctx.fillText('HEAT', x + 26, y + 220);
+    ctx.fillText('HEAT', x + 14, y + 217);
     for (let p = 0; p < 10; p++) {
       ctx.fillStyle = p < kart.heat_cap ? '#ff5a00' : 'rgba(255,255,255,0.16)';
-      ctx.fillRect(x + 78 + p * 17, y + 213, 13, 13);
+      ctx.fillRect(x + 62 + p * 12, y + 210, 9, 13);
     }
     if (mouse.x >= x && mouse.x <= x + w && mouse.y >= y && mouse.y <= y + h && mouse.clicked) {
       app.kart = i; sfx.click();
     }
   });
   // upgrade bench
-  const uy = 620;
-  panel(42, uy, 1196, 90, 0.82);
+  const uy = 588;
+  panel(28, uy, 1224, 86, 0.82);
   ctx.font = '900 23px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   ctx.fillStyle = '#ffd92a';
-  ctx.fillText(`UPGRADES · ${app.upgrade_points} pts left`, 66, uy + 26);
+  ctx.fillText(`UPGRADES · ${app.upgrade_points} pts left`, 52, uy + 26);
   const phys = kart_physics(KARTS[app.kart], app.upgrades);
   ctx.font = '700 20px system-ui, sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.9)';
   ctx.fillText(`top ${Math.round(phys.top_speed / 62)} km/h · stall line ${Math.round(100 + phys.heat_capacity - 100)}°C · purge ×${phys.purge_power.toFixed(2)}`,
-    66, uy + 58);
+    52, uy + 58);
   UPGRADE_LINES.forEach((line, i) => {
     const x = 560 + i * 232;
     ctx.font = '900 21px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
@@ -283,48 +285,54 @@ function draw_garage() {
     ctx.fillStyle = 'rgba(255,255,255,0.8)';
     ctx.fillText(line.tiers[app.upgrades[line.id]], x, uy + 66);
   });
-  // 12-item strip
+  // 20-item strip: every item icon + short name across the garage floor
   ITEMS.forEach((item, i) => {
-    const x = 66 + i * 100, y = 726;
-    ctx.fillStyle = 'rgba(14,8,16,0.8)'; round_rect(ctx, x, y, 88, 58, 12); ctx.fill();
+    const x = 34 + i * 61, y = 686;
+    ctx.fillStyle = 'rgba(14,8,16,0.85)'; round_rect(ctx, x, y, 56, 66, 10); ctx.fill();
     ctx.strokeStyle = item.color; ctx.lineWidth = 2; ctx.stroke();
-    ctx.font = '900 30px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = item.color;
-    ctx.fillText(item.icon, x + 44, y + 24);
-    ctx.font = '700 13px system-ui, sans-serif'; ctx.fillStyle = '#fff';
-    ctx.fillText(item.name.split(' ')[0].toUpperCase(), x + 44, y + 47);
+    ctx.font = '900 27px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = item.color;
+    ctx.fillText(item.icon, x + 28, y + 25);
+    ctx.font = '800 10px system-ui, sans-serif'; ctx.fillStyle = '#fff';
+    ctx.fillText(item.short, x + 28, y + 51);
   });
   button(1120, 30, 130, 48, 'DONE →', () => { app.screen = app.garage_return || 'mode'; }, { size: 22 });
 }
 
 function draw_track_select() {
   draw_backdrop(ctx, W, H, built_tracks[4], 1200, 0.35, app.time);
-  title_text('CHOOSE YOUR TRACK', 66, 54, '#ffd92a');
+  title_text('CHOOSE YOUR TRACK — 10 CIRCUITS', 60, 50, '#ffd92a');
   built_tracks.forEach((track, i) => {
-    const col = i % 3, row = Math.floor(i / 3);
-    const x = 52 + col * 404, y = 124 + row * 282, w = 384, h = 264;
+    const col = i % 5, row = Math.floor(i / 5);
+    const x = 28 + col * 248, y = 104 + row * 292, w = 236, h = 276;
     panel(x, y, w, h, 0.8);
     // palette sky strip + minimap outline
-    const g = ctx.createLinearGradient(0, y, 0, y + 150);
+    const g = ctx.createLinearGradient(0, y, 0, y + 132);
     g.addColorStop(0, track.palette.sky_top); g.addColorStop(1, track.palette.sky_low);
-    ctx.fillStyle = g; round_rect(ctx, x + 14, y + 14, w - 28, 140, 12); ctx.fill();
-    ctx.strokeStyle = '#fff'; ctx.lineWidth = 5; ctx.lineJoin = 'round';
+    ctx.fillStyle = g; round_rect(ctx, x + 12, y + 12, w - 24, 122, 12); ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 4; ctx.lineJoin = 'round';
     ctx.beginPath();
     track.map.forEach(([mx, mz], j) => {
-      const px = x + 60 + mx * (w - 120), py = y + 26 + mz * 116;
+      const px = x + 34 + mx * (w - 68), py = y + 22 + mz * 102;
       j === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
     });
     ctx.closePath(); ctx.stroke();
-    ctx.font = '900 30px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = '#fff';
-    ctx.fillText(track.name.toUpperCase(), x + 20, y + 188);
-    ctx.font = '700 20px system-ui, sans-serif'; ctx.fillStyle = '#ffb02a';
-    ctx.fillText('⚠ ' + track.hazard_label, x + 20, y + 220);
-    ctx.font = '600 18px system-ui, sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.82)';
-    ctx.fillText(track.biome, x + 20, y + 246);
+    ctx.font = '900 21px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = '#fff';
+    ctx.fillText(track.name.toUpperCase(), x + 14, y + 160);
+    ctx.font = '700 16px system-ui, sans-serif'; ctx.fillStyle = '#ffb02a';
+    ctx.fillText('⚠ ' + track.hazard_label, x + 14, y + 188);
+    ctx.font = '600 15px system-ui, sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.82)';
+    // wrap the biome line to the card width
+    const words = track.biome.split(' '); let line = '', ly = y + 216;
+    for (const word of words) {
+      if ((line + ' ' + word).trim().length > 27) { ctx.fillText(line.trim(), x + 14, ly); ly += 21; line = word; }
+      else line += ' ' + word;
+    }
+    ctx.fillText(line.trim(), x + 14, ly);
     if (mouse.x >= x && mouse.x <= x + w && mouse.y >= y && mouse.y <= y + h && mouse.clicked) {
       sfx.click(); start_race(i);
     }
   });
-  button(60, 716, 180, 52, '← BACK', () => { app.screen = 'mode'; });
+  button(60, 700, 180, 52, '← BACK', () => { app.screen = 'mode'; });
 }
 
 function draw_results() {
@@ -349,7 +357,7 @@ function draw_results() {
     ctx.fillText(right, 900, y);
   });
   if (app.mode === 'grandprix' && app.champ) {
-    const last = app.champ.race_index >= 6;
+    const last = app.champ.race_index >= app.champ.cup.tracks.length;
     button(W / 2 - 200, 648, 400, 62, last ? 'FINAL STANDINGS →' : 'CHAMPIONSHIP →',
       () => { app.screen = 'championship'; }, { size: 27 });
   } else {
@@ -378,32 +386,34 @@ function draw_championship() {
     ctx.fillText(`${row.points} pts${row.wins ? ' · ' + row.wins + '🏆' : ''}`, 580, y);
     ctx.textAlign = 'left';
   });
-  // 6 track cards right with done/next state
+  title_text(`10-TRACK CUP · RACE ${Math.min(10, (champ ? champ.race_index : 0) + 1)} OF 10`, 100, 24, '#ffd9a0');
+  // 10 track cards right with done/next state
   const cup = champ ? champ.cup : CUPS[2];
   cup.tracks.forEach((ti, i) => {
     const track = built_tracks[ti];
     const col = i % 2, row = Math.floor(i / 2);
-    const x = 648 + col * 300, y = 116 + row * 178, w = 284, h = 164;
+    const x = 648 + col * 300, y = 122 + row * 104, w = 284, h = 94;
     const done = champ && i < champ.race_index, next = champ && i === champ.race_index;
     panel(x, y, w, h, next ? 0.95 : 0.78);
-    if (next) { ctx.strokeStyle = '#ffd92a'; ctx.lineWidth = 3.5; round_rect(ctx, x, y, w, h, 18); ctx.stroke(); }
-    const g = ctx.createLinearGradient(0, y, 0, y + 92);
+    if (next) { ctx.strokeStyle = '#ffd92a'; ctx.lineWidth = 3.5; round_rect(ctx, x, y, w, h, 14); ctx.stroke(); }
+    const g = ctx.createLinearGradient(0, y, 0, y + 52);
     g.addColorStop(0, track.palette.sky_top); g.addColorStop(1, track.palette.sky_low);
-    ctx.fillStyle = g; round_rect(ctx, x + 12, y + 12, w - 24, 84, 10); ctx.fill();
-    ctx.strokeStyle = '#fff'; ctx.lineWidth = 4; ctx.lineJoin = 'round';
+    ctx.fillStyle = g; round_rect(ctx, x + 10, y + 8, w - 20, 44, 8); ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.lineJoin = 'round';
     ctx.beginPath();
     track.map.forEach(([mx, mz], j) => {
-      const px = x + 44 + mx * (w - 88), py = y + 20 + mz * 68;
+      const px = x + 44 + mx * (w - 88), py = y + 13 + mz * 34;
       j === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
     });
     ctx.closePath(); ctx.stroke();
-    ctx.font = '900 23px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = '#fff';
-    ctx.fillText(`R${i + 1} ${track.name}`, x + 16, y + 122);
-    ctx.font = '800 19px system-ui, sans-serif';
+    ctx.font = '900 20px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = '#fff';
+    ctx.fillText(`R${i + 1} ${track.name}`, x + 14, y + 70);
+    ctx.font = '800 16px system-ui, sans-serif'; ctx.textAlign = 'right';
     ctx.fillStyle = done ? '#37e8a8' : next ? '#ffd92a' : 'rgba(255,255,255,0.7)';
-    ctx.fillText(done ? '✓ DONE' : next ? '▶ NEXT RACE' : '· upcoming', x + 16, y + 148);
+    ctx.fillText(done ? '✓ DONE' : next ? '▶ NEXT' : '· soon', x + w - 14, y + 70);
+    ctx.textAlign = 'left';
   });
-  const done_all = champ && champ.race_index >= 6;
+  const done_all = champ && champ.race_index >= cup.tracks.length;
   if (done_all) {
     const winner = rows[0];
     title_text(winner && winner.id === 'you' ? '🏆 YOU WIN THE CUP!' : `🏆 ${winner ? winner.name : ''} WINS THE CUP`, 700, 44, '#ffd92a');
@@ -426,10 +436,11 @@ function draw_help() {
     ['ITEMS (Space)', 'Golden ? boxes. Leaders get defence, the tail gets comebacks.'],
     ['SLIPSTREAM', 'Sit in a rival\'s wake for free speed.'],
     ['SURVIVAL', 'The pyroclastic cloud eats last place. Never be last.'],
+    ['ELIMINATION', 'Last place is out every 25s. Outlast all 7 rivals.'],
     ['VERSUS', 'P2: WASD drive · Q drift · E item · R vent purge.'],
   ];
   lines.forEach(([k, v], i) => {
-    const y = 178 + i * 58;
+    const y = 168 + i * 52;
     ctx.font = '900 26px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = '#ffb02a';
     ctx.fillText(k, 240, y);
     ctx.font = '600 24px system-ui, sans-serif'; ctx.fillStyle = '#fff';

@@ -24,6 +24,7 @@ export function update_core_heat(kart, dt, input) {
   if (kart.boost_time > 0) rate += 3.0;
   if (input.brake) rate -= 9;                            // lifting off cools
   rate -= 2.4;                                           // ambient radiator
+  if (kart.heat_lock_time > 0) rate = Math.min(rate, -1.5); // Cryo Gel freeze
   if (kart.offtrack) rate -= 3.5;                        // ash banks smother heat
   kart.temp = clamp(kart.temp + rate * phys.heat_rate * dt, 18, 118);
   kart.purge_cd = Math.max(0, kart.purge_cd - dt);
@@ -62,6 +63,12 @@ export function apply_purge_wave(wave, victim) {
   const dz = victim.z - wave.z;                          // wave fires backwards
   if (dz > 400 || dz < -wave.radius) return null;
   if (Math.abs(victim.x - wave.x) > 1.5) return null;
+  if (victim.reflect_time > 0) { // Obsidian Mirror bounces the purge home
+    victim.reflect_time = 0;
+    wave.owner.speed *= 0.55;
+    wave.owner.temp = clamp(wave.owner.temp + 8, 18, 118);
+    return 'reflected';
+  }
   if (victim.shield_time > 0) { victim.shield_time = 0; return 'shield_block'; }
   const shove = wave.power * (1 - Math.abs(dz) / wave.radius) * (6 / victim.phys.weight);
   victim.speed *= clamp(1 - 0.42 * shove, 0.25, 1);

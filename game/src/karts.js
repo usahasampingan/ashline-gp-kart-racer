@@ -1,4 +1,4 @@
-// karts.js — 8 evacuation karts with genuinely different stat lines, each with
+// karts.js — 12 evacuation karts with genuinely different stat lines, each with
 // 3 upgrade lines (engine / tires / vent) x 3 tiers that move real numbers:
 // top speed, acceleration, grip, heat capacity and purge power.
 export const KARTS = [
@@ -18,6 +18,14 @@ export const KARTS = [
     blurb: 'Glass-blade sprinter. Fastest thing on the rim, hates corners.' },
   { id: 'magma-hauler', name: 'Magma Hauler', color: '#3a3a42', accent: '#ff5a00', speed: 8, accel: 4, grip: 7, heat_cap: 9, weight: 9,
     blurb: 'Ore hauler with a racing heart. Unshakeable at full heat.' },
+  { id: 'glacier-skiff',name: 'Glacier Skiff',color: '#bfe6ff', accent: '#1a5c8c', speed: 7, accel: 6, grip: 9, heat_cap: 3, weight: 3,
+    blurb: 'Ice-runner skiff. Drift grip no rival matches, melts if pushed.' },
+  { id: 'foundry-mule', name: 'Foundry Mule', color: '#6d4a2a', accent: '#ffb02a', speed: 6, accel: 3, grip: 8, heat_cap: 9, weight: 10,
+    blurb: 'Smelter tug. Slowest launch, immovable once rolling at 99°C.' },
+  { id: 'storm-kite',   name: 'Storm Kite',   color: '#f2d13a', accent: '#2e1e5c', speed: 9, accel: 9, grip: 3, heat_cap: 4, weight: 2,
+    blurb: 'Lightning-rod kite kart. Explosive launch, slides everywhere.' },
+  { id: 'pumice-floater',name: 'Pumice Floater',color: '#37c8c8', accent: '#f4ead8', speed: 7, accel: 8, grip: 5, heat_cap: 7, weight: 2,
+    blurb: 'Floats over ash banks and pumice: off-track barely slows it.' },
 ];
 
 export const UPGRADE_LINES = [
@@ -33,12 +41,13 @@ export function kart_physics(kart, upgrades = { engine: 0, tires: 0, vent: 0 }) 
     top_speed: 11800 + kart.speed * 620 + e * 520,        // world units / s
     accel: 2600 + kart.accel * 340 + e * 300,
     grip: 0.62 + kart.grip * 0.055 + t * 0.05,            // steering authority 0..1.3
-    drift_grip: 0.5 + t * 0.09 + kart.grip * 0.02,
+    drift_grip: 0.5 + t * 0.09 + kart.grip * 0.02 + (kart.id === 'glacier-skiff' ? 0.18 : 0),
     heat_capacity: 100 + (kart.heat_cap - 5) * 6 + v * 7, // °C before stall line moves
     heat_rate: 1.15 - v * 0.09 - (kart.heat_cap - 5) * 0.03,
     purge_power: 0.8 + v * 0.22 + kart.weight * 0.045,    // shockwave strength
     purge_cooldown: Math.max(1.6, 4.2 - v * 0.7 - (kart.id === 'vent-sled' ? 1.2 : 0)),
     weight: kart.weight,
-    offroad: kart.id === 'drill-kart' ? 0.85 : 1,         // off-track drag multiplier
+    // off-track drag multiplier: drill chews banks, pumice floater skims them
+    offroad: kart.id === 'pumice-floater' ? 0.6 : kart.id === 'drill-kart' ? 0.85 : 1,
   };
 }

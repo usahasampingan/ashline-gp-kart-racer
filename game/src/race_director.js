@@ -21,6 +21,7 @@ function make_racer(id, name, kart_def, upgrades, driver, is_player, player_no) 
     item: null, item_age: 0, shield_time: 0, spin_time: 0, stall_time: 0,
     boost_time: 0, boost_tier: 0, overdrive_time: 0, ram_time: 0, sail_time: 0,
     blind_time: 0, phoenix: false, vent_charge: false,
+    heat_lock_time: 0, anchor_time: 0, reflect_time: 0, phase_time: 0, slow_time: 0,
     drifting: false, drift_dir: 0, drift_charge: 0, steer_visual: 0,
     offtrack: false, purge_cd: 0, purge_anim: 0, slip: 0, best_lap: 0, lap_start: 0,
     stalls: 0, purges: 0, items_used: 0,
@@ -35,7 +36,7 @@ export function create_race(opts) {
   const racers = [];
   if (!ai_only) {
     racers.push(make_racer('you', 'YOU', KARTS[player_kart], upgrades, null, true, 1));
-    if (humans === 2) racers.push(make_racer('p2', 'PLAYER 2', KARTS[(player_kart + 3) % 8], upgrades, null, true, 2));
+    if (humans === 2) racers.push(make_racer('p2', 'PLAYER 2', KARTS[(player_kart + 3) % KARTS.length], upgrades, null, true, 2));
   }
   const drivers = AI_DRIVERS.slice(0, 8 - racers.length);
   for (const d of drivers) racers.push(make_racer(d.id, d.name, KARTS[d.kart], { engine: 1, tires: 1, vent: 1 }, d, false, 0));
@@ -52,6 +53,7 @@ export function create_race(opts) {
     track, mode, laps, rng, racers, time: 0, countdown: 3.2, started: false,
     dropped: [], waves: [], events: [], finished_count: 0, over: false,
     cloud_z: mode === 'survival' ? -26000 : -Infinity, cloud_speed: 0,
+    elim_timer: 25, elim_count: 0,
     ghost, ghost_z: -1400, final_lap_announced: false,
   };
 }
@@ -83,7 +85,7 @@ export function step_race(state, dt, human_inputs = {}) {
     else input = ai_drive_input(r, dt, ctx);
 
     // timers
-    for (const k of ['shield_time','spin_time','stall_time','boost_time','overdrive_time','ram_time','sail_time','blind_time','purge_anim'])
+    for (const k of ['shield_time','spin_time','stall_time','boost_time','overdrive_time','ram_time','sail_time','blind_time','purge_anim','heat_lock_time','anchor_time','reflect_time','phase_time','slow_time'])
       r[k] = Math.max(0, r[k] - dt);
     if (r.item) r.item_age += dt;
 
@@ -109,6 +111,8 @@ export function step_race(state, dt, human_inputs = {}) {
     if (!r.is_player) top *= rubber_band_factor(r, leader_z) * (0.94 + r.driver.skill * 0.075);
     if (r.offtrack) top *= OFFTRACK_DRAG[track.surface] / r.phys.offroad;
     if (r.blind_time > 0) top *= 0.72;
+    if (r.anchor_time > 0) top *= 0.55;   // Anchor Chain drag
+    if (r.slow_time > 0) top *= 0.75;     // Chrono Cinder dilation
     const crippled = r.spin_time > 0 || r.stall_time > 0;
     if (crippled) top = Math.min(top, 900);
     if (input.gas && !crippled) {
@@ -148,6 +152,7 @@ export function step_race(state, dt, human_inputs = {}) {
   state.waves.length = 0;
 
   if (state.mode === 'survival') update_survival_cloud(state, dt, ev);
+  if (state.mode === 'elimination') update_elimination(state, dt, ev);
   if (state.ghost && state.ghost.length) {
     const idx = Math.min(state.ghost.length - 1, Math.floor(state.time * 10));
     state.ghost_z = state.ghost[idx];
@@ -155,9 +160,10 @@ export function step_race(state, dt, human_inputs = {}) {
   update_positions(state);
   const humans = racers.filter(r => r.is_player);
   const humans_done = humans.length > 0 && humans.every(r => r.finished);
-  if ((racers.length && humans_done && state.mode !== 'survival') ||
+  if ((racers.length && humans_done && state.mode !== 'survival' && state.mode !== 'elimination') ||
       racers.every(r => r.finished) ||
-      (state.mode === 'survival' && racers.filter(r => !r.finished).length <= 1)) {
+      ((state.mode === 'survival' || state.mode === 'elimination') &&
+        racers.filter(r => !r.finished).length <= 1)) {
     state.over = true;
     ev.push({ type: 'race_over' });
   }
@@ -207,16 +213,33 @@ function pickup_item_box(state, r, ev) {
 }
 
 function hit_track_hazard(state, r, seg, ev) {
+  if (r.phase_time > 0) return; // Phase Treads ghost through hazards
   for (const hz of seg.hazards) {
     const cycle = (state.time * 0.14 + hz.phase) % 1;
     const active = cycle < 0.55;
     if (!active || Math.abs(r.x - hz.x) > 0.3 || r.speed < 2500) continue;
-    if (hz.kind === 'rockfall' || hz.kind === 'crate') {
+    if (hz.kind === 'rockfall' || hz.kind === 'crate' || hz.kind === 'crusher') {
       if (r.shield_time > 0) { r.shield_time = 0; ev.push({ type: 'shield_block', kart: r }); }
       else if (r.spin_time <= 0) { r.spin_time = 1.1; r.speed *= 0.35; ev.push({ type: 'hazard_hit', kart: r, kind: hz.kind }); }
     } else if (hz.kind === 'crack') {
       r.boost_time = Math.max(r.boost_time, 1.1); r.temp = clamp(r.temp + 6, 18, 118);
       ev.push({ type: 'shortcut_boost', kart: r });
+    } else if (hz.kind === 'tidal') {
+      // coastal wash: cools the core but pushes you toward the edge
+      r.temp = clamp(r.temp - 1.4, 18, 118);
+      r.x += (r.x >= hz.x ? 1 : -1) * 0.02;
+      if (state.rng() < 0.02) ev.push({ type: 'hazard_vent', kart: r, kind: hz.kind });
+    } else if (hz.kind === 'iceslick') {
+      // glacier slick: no slowdown, but the kart slides wide
+      r.x += (r.x >= 0 ? 1 : -1) * 0.045;
+      r.steer_visual = (r.x >= 0 ? 1 : -1) * 0.8;
+      if (state.rng() < 0.02) ev.push({ type: 'hazard_vent', kart: r, kind: hz.kind });
+    } else if (hz.kind === 'lightning') {
+      if (r.shield_time > 0) { r.shield_time = 0; ev.push({ type: 'shield_block', kart: r }); }
+      else if (r.spin_time <= 0) {
+        r.spin_time = 0.7; r.speed *= 0.55; r.temp = clamp(r.temp + 7, 18, 118);
+        ev.push({ type: 'hazard_hit', kart: r, kind: hz.kind });
+      }
     } else { // ventjet / gasvent / lavasplash: shove + heat
       r.x += (r.x >= hz.x ? 1 : -1) * 0.012;
       r.temp = clamp(r.temp + 0.55, 18, 118);
@@ -230,6 +253,7 @@ function collide_karts(state, ev) {
   for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < rs.length; j++) {
     const a = rs[i], b = rs[j];
     if (a.finished || b.finished) continue;
+    if (a.phase_time > 0 || b.phase_time > 0) continue; // ghosting
     if (Math.abs(a.z - b.z) < 950 && Math.abs(a.x - b.x) < 0.34) {
       const push = (a.x >= b.x ? 1 : -1) * 0.02;
       const heavy = a.phys.weight - b.phys.weight;
@@ -247,11 +271,15 @@ function update_dropped(state, dt, ev) {
   state.dropped = state.dropped.filter(hz => hz.age < 25);
   for (const hz of state.dropped) {
     for (const r of state.racers) {
-      if (r === hz.owner || r.finished || hz.age < 0.7) continue;
+      if (r === hz.owner || r.finished || hz.age < 0.7 || r.phase_time > 0) continue;
       if (Math.abs(r.z - hz.z) < 800 && Math.abs(r.x - hz.x) < 0.36) {
         if (hz.kind === 'mine') {
           if (r.shield_time > 0) { r.shield_time = 0; ev.push({ type: 'shield_block', kart: r }); }
           else { r.spin_time = Math.max(r.spin_time, 1.3); r.speed *= 0.3; ev.push({ type: 'mine_hit', kart: r }); }
+          hz.age = 99;
+        } else if (hz.kind === 'anchor') {
+          if (r.shield_time > 0) { r.shield_time = 0; ev.push({ type: 'shield_block', kart: r }); }
+          else { r.anchor_time = 3; r.speed *= 0.6; ev.push({ type: 'anchor_hit', kart: r }); }
           hz.age = 99;
         } else if (hz.kind === 'ashscreen' && r.blind_time <= 0) {
           r.blind_time = 3; ev.push({ type: 'ash_blind', kart: r });
@@ -273,6 +301,20 @@ function update_survival_cloud(state, dt, ev) {
       ev.push({ type: 'eliminated', kart: r });
     }
   }
+}
+
+// Elimination: every 25s (shrinking to 13s) whoever runs last is out,
+// until one kart remains. Ties break toward the slower kart.
+function update_elimination(state, dt, ev) {
+  state.elim_timer -= dt;
+  if (state.elim_timer > 0) return;
+  const alive = state.racers.filter(r => !r.finished);
+  if (alive.length <= 1) return;
+  const last = alive.slice().sort((a, b) => a.z - b.z || a.speed - b.speed)[0];
+  last.finished = true; last.eliminated = true; last.finish_time = state.time;
+  state.finished_count++; state.elim_count++;
+  state.elim_timer = Math.max(13, 25 - state.elim_count * 2);
+  ev.push({ type: 'eliminated', kart: last });
 }
 
 export function use_item(state, r, ev) {
@@ -318,6 +360,31 @@ export function use_item(state, r, ev) {
       }
       break;
     case 'phoenix': r.phoenix = true; break;
+    case 'cryogel': r.heat_lock_time = 6; r.temp = clamp(r.temp - 12, 18, 118); break;
+    case 'horn':
+      if (ahead && ahead.z - r.z < 8000) {
+        if (ahead.shield_time > 0) { ahead.shield_time = 0; ev.push({ type: 'shield_block', kart: ahead }); }
+        else { ahead.spin_time = Math.max(ahead.spin_time, 1.0); ahead.speed *= 0.45;
+          ev.push({ type: 'horn_hit', kart: ahead, by: r }); }
+      }
+      break;
+    case 'anchor': state.dropped.push({ kind: 'anchor', x: r.x, z: r.z - 1200, owner: r, age: 0 }); break;
+    case 'bellows': r.boost_time = Math.max(r.boost_time, 1.7); r.temp = clamp(r.temp + 10, 18, 118); break;
+    case 'mirror': r.reflect_time = 8; break;
+    case 'magnet':
+      if (ahead && ahead.z - r.z < 10000 && ahead.item) {
+        r.item = ahead.item; r.item_age = 0; ahead.item = null;
+        ev.push({ type: 'magnet_steal', kart: ahead, by: r });
+      } else r.boost_time = Math.max(r.boost_time, 0.5);
+      break;
+    case 'phase': r.phase_time = 4; break;
+    case 'chrono':
+      for (const o of state.racers) {
+        if (o === r || o.finished) continue;
+        if (o.shield_time > 0) { o.shield_time = 0; ev.push({ type: 'shield_block', kart: o }); }
+        else { o.slow_time = 3; ev.push({ type: 'chrono_hit', kart: o, by: r }); }
+      }
+      break;
   }
 }
 
