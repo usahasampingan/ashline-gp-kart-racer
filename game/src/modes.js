@@ -1,13 +1,13 @@
 // modes.js — 6 ways to race the eruption, plus the 3-cup championship season
-// (Ember / Magma / Caldera), each cup a 10-race tour of every circuit, with
-// points, standings and unlocks.
+// (Ember / Magma / Caldera), each cup a 10-race tour of every circuit over
+// mixed Forward / Reverse / Ashfall layouts, with points and standings.
 export const MODES = [
-  { id: 'grandprix', name: 'Grand Prix', tag: '10 tracks · championship points',
+  { id: 'grandprix', name: 'Grand Prix', tag: '30 layouts · championship points',
     desc: 'The full evacuation route. Points every race, cup at the end.' },
-  { id: 'single', name: 'Single Race', tag: '3 laps · 8 karts',
-    desc: 'One track, one winner, no excuses.' },
-  { id: 'timetrial', name: 'Time Trial', tag: 'Ghost rival · no items',
-    desc: 'Race your own best ghost. Pure line, pure heat management.' },
+  { id: 'single', name: 'Single Race', tag: '3 laps · 8 karts · pick a route',
+    desc: 'One layout, one winner, no excuses.' },
+  { id: 'timetrial', name: 'Time Trial', tag: 'Ghost rival · 90 medals',
+    desc: 'Race your ghost for bronze/silver/gold on all 30 layouts.' },
   { id: 'survival', name: 'Pyroclastic Survival', tag: 'The cloud eliminates the last kart',
     desc: 'A wall of superheated ash hunts the field. Never be last.' },
   { id: 'elimination', name: 'Elimination', tag: 'Last place out every 25s',
@@ -16,12 +16,20 @@ export const MODES = [
     desc: 'Player 2 on WASD+Q/E. Settle it on the rim.' },
 ];
 
-// each cup tours all 10 circuits in a different order
+// each cup tours all 10 circuits in a different order, mixing routes so a
+// season covers forward, reverse and ashfall layouts (weather rotates too)
 export const CUPS = [
-  { id: 'ember',   name: 'Ember Cup',   tracks: [0, 6, 3, 7, 4, 1, 8, 2, 9, 5], unlock: 'Vent Sled paint' },
-  { id: 'magma',   name: 'Magma Cup',   tracks: [2, 8, 5, 9, 0, 7, 4, 6, 3, 1], unlock: 'Obsidian Dart paint' },
-  { id: 'caldera', name: 'Caldera Cup', tracks: [5, 9, 1, 8, 2, 6, 0, 7, 3, 4], unlock: 'Phoenix core upgrade' },
+  { id: 'ember',   name: 'Ember Cup',   tracks: [0, 6, 3, 7, 4, 1, 8, 2, 9, 5],
+    routes: ['forward', 'reverse', 'forward', 'ashfall', 'reverse', 'forward', 'ashfall', 'reverse', 'forward', 'ashfall'],
+    unlock: 'Vent Sled paint' },
+  { id: 'magma',   name: 'Magma Cup',   tracks: [2, 8, 5, 9, 0, 7, 4, 6, 3, 1],
+    routes: ['reverse', 'forward', 'ashfall', 'forward', 'reverse', 'ashfall', 'forward', 'reverse', 'ashfall', 'forward'],
+    unlock: 'Obsidian Dart paint' },
+  { id: 'caldera', name: 'Caldera Cup', tracks: [5, 9, 1, 8, 2, 6, 0, 7, 3, 4],
+    routes: ['ashfall', 'forward', 'reverse', 'forward', 'ashfall', 'reverse', 'forward', 'ashfall', 'reverse', 'forward'],
+    unlock: 'Phoenix core upgrade' },
 ];
+export const cup_route = (cup, race_index) => cup.routes[race_index % cup.routes.length];
 
 export const POINTS_TABLE = [15, 12, 10, 8, 6, 4, 2, 1]; // P1..P8
 

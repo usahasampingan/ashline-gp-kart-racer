@@ -16,13 +16,26 @@ export const AI_DRIVERS = [
 ];
 
 // Produce this tick's driving input for an AI kart.
-// ctx: {track, field, leader_z, time}
+// ctx: {track, field, dropped, rng, segment_ahead, corner_ahead, shortcut}
 export function ai_drive_input(kart, dt, ctx) {
   const d = kart.driver;
   const seg = ctx.segment_ahead(kart.z, 9);
   const seg_far = ctx.segment_ahead(kart.z, 22);
+  // named-corner data drives braking/drift: the callout corner's severity
+  // sets how early this driver lifts and how eagerly they drift it
+  const corner_ahead = ctx.corner_ahead ? ctx.corner_ahead(kart) : null;
   // racing line: hug the inside of the coming bend
   let target_x = clamp(-seg_far.curve * 0.16, -0.72, 0.72) + d.line_offset;
+  if (corner_ahead && corner_ahead.distance < 16000) {
+    target_x = clamp(-corner_ahead.direction * 0.18 * corner_ahead.severity, -0.78, 0.78) + d.line_offset;
+  }
+  // heat-gate shortcut: hot, daring drivers aim for the cracked gate
+  if (ctx.shortcut && kart.temp >= 88 && d.heat_dare > 0.6) {
+    const L = ctx.track.length;
+    const lap_z = ((kart.z % L) + L) % L;
+    const to_gate = ctx.shortcut.entry_z - lap_z;
+    if (to_gate > 0 && to_gate < 20000) target_x = ctx.shortcut.gate_x;
+  }
   // personality flavour: rammer/blocker hunt the kart just ahead
   if (d.aggression > 0.75) {
     const prey = ctx.field.find(o => o !== kart && o.z > kart.z && o.z - kart.z < 4200);
@@ -37,8 +50,9 @@ export function ai_drive_input(kart, dt, ctx) {
   }
   const steer = clamp((target_x - kart.x) * 2.4, -1, 1);
   const corner = Math.abs(seg.curve);
-  const wants_drift = corner > 2.1 && kart.speed > kart.phys.top_speed * 0.55 &&
-    (kart.drifting || ctx.rng() < d.drift_love * dt * 2.2);
+  const named_severity = corner_ahead && corner_ahead.distance < 9000 ? corner_ahead.severity : 0;
+  const wants_drift = (corner > 2.1 || named_severity >= 4) && kart.speed > kart.phys.top_speed * 0.55 &&
+    (kart.drifting || ctx.rng() < d.drift_love * dt * (2.2 + named_severity * 0.35));
   // heat management: purge near their dare limit if someone is behind to hit,
   // otherwise lift off briefly instead of stalling
   let purge = false, brake = false;
@@ -49,6 +63,9 @@ export function ai_drive_input(kart, dt, ctx) {
     else if (kart.temp > 96) brake = true;
   }
   if (corner > 4.2 && kart.speed > kart.phys.top_speed * (0.72 + d.skill * 0.2)) brake = true;
+  // brake earlier for severe named corners, scaled by driver skill
+  if (named_severity >= 5 && corner_ahead.distance < 7000 &&
+      kart.speed > kart.phys.top_speed * (0.66 + d.skill * 0.22)) brake = true;
   // item use: snipers wait for a clean shot, impatient drivers fire at once
   let use_item = false;
   if (kart.item && kart.item_age > 1.2) {

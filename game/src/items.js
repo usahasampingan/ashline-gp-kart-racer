@@ -1,4 +1,4 @@
-// items.js — 20 evacuation-grade items. item_box_roll is position-weighted
+// items.js — 24 evacuation-grade items. item_box_roll is position-weighted
 // (classic rubber-band): leaders draw defence, the tail draws comebacks.
 // Every item has a real effect in race_director and a readable counter.
 export const ITEMS = [
@@ -42,6 +42,14 @@ export const ITEMS = [
     desc: '4s ghosting through karts, mines and hazards. Counter: wait it out.' },
   { id: 'chrono',    name: 'Chrono Cinder',  short: 'CHRONO',  icon: '◷', color: '#ffd9f2', kind: 'throw',
     desc: 'Slows every rival 25% for 3s. Counter: Blast Shield eats it.' },
+  { id: 'lavalance', name: 'Lava Lance',     short: 'LANCE',   icon: '➶', color: '#ff5a00', kind: 'target',
+    desc: 'Piercing lance spins + heats the kart ahead. Counter: Blast Shield / Mirror.' },
+  { id: 'umbrella',  name: 'Ash Umbrella',   short: 'UMBR',    icon: '☂', color: '#a8e8ff', kind: 'self',
+    desc: '8s canopy negates weather grip/heat/visibility penalties. Counter: wait it out.' },
+  { id: 'cornermagnet', name: 'Corner Magnet', short: 'APEX', icon: '🧲', color: '#37e8c8', kind: 'self',
+    desc: '6s apex pull: +45% corner grip, centrifugal shove halved. Counter: straights.' },
+  { id: 'secondwind', name: 'Second Wind',   short: '2NDWND',  icon: '↻', color: '#a8ffd9', kind: 'self',
+    desc: 'Clears spin/stall, sheds 20°C, boosts 2s. Counter: none — pure recovery.' },
 ];
 
 // weights[band] where band 0 = leading, 1 = midfield, 2 = tail
@@ -53,6 +61,8 @@ const WEIGHTS = {
   cryogel:    [10, 7, 4],  horn:       [0, 5, 10],  anchor:    [12, 7, 3],
   bellows:    [3, 8, 11],  mirror:     [11, 7, 4],  magnet:    [0, 6, 11],
   phase:      [5, 7, 7],   chrono:     [0, 4, 9],
+  lavalance:  [0, 6, 11],  umbrella:   [10, 8, 5],  cornermagnet: [4, 9, 9],
+  secondwind: [6, 7, 10],
 };
 
 export function item_box_roll(position, field_size, rng) {

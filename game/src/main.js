@@ -1,10 +1,10 @@
 // main.js — ASHLINE GP shell: title / mode / garage / track / championship
 // screens, keyboard+mouse input, the race loop (incl. 2P split-screen),
 // results, and deterministic ?shot= scenes for the dossier screenshots.
-import { TRACKS, build_track } from './tracks.js';
+import { TRACKS, build_track, ROUTE_VARIANTS, route_chip, medal_targets, medal_for_time, medal_progress } from './tracks.js';
 import { KARTS, UPGRADE_LINES, kart_physics } from './karts.js';
 import { ITEMS } from './items.js';
-import { MODES, CUPS, new_championship, championship_apply_result, championship_standings, POINTS_TABLE } from './modes.js';
+import { MODES, CUPS, cup_route, new_championship, championship_apply_result, championship_standings, POINTS_TABLE } from './modes.js';
 import { create_race, step_race, update_positions } from './race_director.js';
 import { draw_race_view, draw_backdrop, draw_kart, round_rect, shade } from './render.js';
 import { draw_hud } from './hud.js';
@@ -16,13 +16,34 @@ const ctx = canvas.getContext('2d');
 const W = 1280, H = 800;
 canvas.width = W; canvas.height = H;
 
-const built_tracks = TRACKS.map(build_track);
+const built_tracks = TRACKS.map(t => build_track(t, 'forward'));
+// 30 layouts built lazily per route and cached (10 tracks × FWD/REV/ASH)
+const layout_cache = new Map(built_tracks.map((t, i) => [`${i}:forward`, t]));
+function get_layout(track_index, route = 'forward') {
+  const key = `${track_index}:${route}`;
+  if (!layout_cache.has(key)) layout_cache.set(key, build_track(TRACKS[track_index], route));
+  return layout_cache.get(key);
+}
+// 90-medal progress persists per layout in localStorage
+function load_medals() {
+  try { return JSON.parse(localStorage.getItem('ashline_medals') || '{}'); } catch (e) { return {}; }
+}
+function save_medal(layout_id, medal) {
+  const rank = { bronze: 1, silver: 2, gold: 3 };
+  const stored = load_medals();
+  if (!stored[layout_id] || rank[medal] > rank[stored[layout_id]]) {
+    stored[layout_id] = medal;
+    try { localStorage.setItem('ashline_medals', JSON.stringify(stored)); } catch (e) { /* storage may refuse */ }
+  }
+  return stored;
+}
 const query = new URLSearchParams(location.search);
 const shot = query.get('shot');
 const seed = parseInt(query.get('seed') || '7', 10);
 
 const app = {
-  screen: 'title', mode: 'grandprix', kart: 0, track: 0, cup: 0,
+  screen: 'title', mode: 'grandprix', kart: 0, track: 0, cup: 0, route: 'forward',
+  race_counter: 0, shot_medals: null,
   upgrades: { engine: 1, tires: 1, vent: 1 }, upgrade_points: 3,
   race: null, champ: null, paused: false, announce: '', announce_until: 0,
   sky_offset: 0, time: 0, buttons: [], ghost_record: [], ghost_timer: 0,
@@ -78,27 +99,31 @@ function panel(x, y, w, h, alpha = 0.72) {
 }
 
 // ---------- race setup ----------
-function start_race(track_index) {
+function start_race(track_index, route = app.route) {
   const mode = app.mode;
+  const layout = get_layout(track_index, route);
   let ghost = null;
   if (mode === 'timetrial') {
-    try { ghost = JSON.parse(localStorage.getItem('ashline_ghost_' + track_index) || 'null'); } catch (e) { ghost = null; }
+    try { ghost = JSON.parse(localStorage.getItem('ashline_ghost_' + layout.layout_id) || 'null'); } catch (e) { ghost = null; }
   }
+  // weather rotates per race; championship rounds rotate by round number
+  const race_index = mode === 'grandprix' && app.champ ? app.champ.race_index : app.race_counter;
   app.race = create_race({
-    track: built_tracks[track_index], mode, seed: seed + track_index * 131,
+    track: layout, mode, seed: seed + track_index * 131, race_index,
     laps: (mode === 'survival' || mode === 'elimination') ? 99 : 3,
     player_kart: app.kart, upgrades: app.upgrades,
     humans: mode === 'versus' ? 2 : 1, ghost,
   });
-  app.track = track_index;
+  app.race_counter++;
+  app.track = track_index; app.route = route;
   app.paused = false; app.screen = 'race';
   app.ghost_record = []; app.ghost_timer = 0; app.last_countdown_beep = 4;
-  flash(built_tracks[track_index].name.toUpperCase() + ' — ' + built_tracks[track_index].hazard_label, '#ffd9a0');
+  flash(`${layout.name.toUpperCase()} · ${app.race.weather.name.toUpperCase()} — ${layout.hazard_label}`, '#ffd9a0');
 }
 function start_mode() {
   if (app.mode === 'grandprix') {
     app.champ = new_championship(app.cup);
-    start_race(app.champ.cup.tracks[0]);
+    start_race(app.champ.cup.tracks[0], cup_route(app.champ.cup, 0));
   } else if (['survival', 'elimination', 'timetrial', 'single', 'versus'].includes(app.mode)) {
     app.screen = 'track';
   }
@@ -107,11 +132,20 @@ function finish_race_to_results() {
   const order = update_positions(app.race);
   app.results = order;
   if (app.mode === 'timetrial') {
+    const layout = app.race.track;
     try {
-      const prev = JSON.parse(localStorage.getItem('ashline_ghost_' + app.track) || 'null');
+      const prev = JSON.parse(localStorage.getItem('ashline_ghost_' + layout.layout_id) || 'null');
       if (!prev || app.ghost_record.length < prev.length)
-        localStorage.setItem('ashline_ghost_' + app.track, JSON.stringify(app.ghost_record));
+        localStorage.setItem('ashline_ghost_' + layout.layout_id, JSON.stringify(app.ghost_record));
     } catch (e) { /* file:// storage may refuse; ghost just won't persist */ }
+    // 90-medal chase: best lap vs this layout's bronze/silver/gold targets
+    const you = app.race.racers.find(r => r.id === 'you');
+    const targets = medal_targets(TRACKS[app.track], app.route);
+    const medal = you ? medal_for_time(you.best_lap, targets) : null;
+    if (medal) {
+      save_medal(layout.layout_id, medal);
+      flash(`🏅 ${medal.toUpperCase()} MEDAL — ${layout.name.toUpperCase()}`, '#ffd92a');
+    }
   }
   if (app.mode === 'grandprix' && app.champ) {
     championship_apply_result(app.champ, order.map(r => r.id));
@@ -158,6 +192,9 @@ function handle_events(events) {
     if (e.type === 'shield_block') sfx.shield();
     if (e.type === 'mine_hit' || e.type === 'bomb_hit' || e.type === 'hazard_hit') sfx.spin();
     if (e.type === 'lap_invalid') flash('CHECKPOINT MISSED — LAP VOID', '#ff5a3a');
+    if (e.type === 'heat_gate_shortcut') flash(`🔥 ${e.gate.toUpperCase()} SHORTCUT!`, '#37e8a8');
+    if (e.type === 'heat_gate_blocked') flash(`HEAT GATE SEALED — NEED ${e.needs}°C`, '#ff5a3a');
+    if (e.type === 'lance_hit') flash('LAVA LANCE HIT!', '#ff5a00');
   }
 }
 
@@ -170,7 +207,7 @@ function draw_title() {
     { sky_offset: app.time * 14, cloud_grow: 0.62, force_sparks: true, spark_tier: 2 });
   title_text('ASHLINE GP', 128, 118, '#ffd92a');
   title_text('OUTRUN THE ERUPTION AT 99°C', 198, 40, '#fff');
-  title_text('10 tracks · 12 karts · 20 items · 6 modes · vent-purge your rivals', 242, 27, '#ffd9a0');
+  title_text('30 layouts · 12 karts · 24 items · 120 named corners · 90 medals', 242, 27, '#ffd9a0');
   button(W / 2 - 190, 470, 380, 72, '▶  RACE', () => { app.screen = 'mode'; }, { size: 36 });
   button(W / 2 - 190, 558, 380, 58, 'GARAGE — KARTS & UPGRADES', () => { app.screen = 'garage'; app.garage_return = 'title'; }, { size: 23 });
   button(W / 2 - 190, 630, 380, 58, 'HOW TO PLAY', () => { app.screen = 'help'; }, { size: 23 });
@@ -230,7 +267,10 @@ function stat_bar(x, y, w, label, val, color) {
 
 function draw_garage() {
   draw_backdrop(ctx, W, H, built_tracks[3], 700, 0.3, app.time);
-  title_text('GARAGE — 12 KARTS · 20 ITEMS', 50, 50, '#ffd92a');
+  title_text('GARAGE — 12 KARTS · 24 ITEMS', 50, 50, '#ffd92a');
+  const garage_medals = app.shot_medals || medal_progress(load_medals());
+  ctx.font = '900 22px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = '#ffd92a';
+  ctx.fillText(`🏅 ${garage_medals.medals}/90 MEDALS`, 28, 50);
   KARTS.forEach((kart, i) => {
     const col = i % 6, row = Math.floor(i / 6);
     const x = 28 + col * 206, y = 92 + row * 246, w = 196, h = 236;
@@ -285,54 +325,71 @@ function draw_garage() {
     ctx.fillStyle = 'rgba(255,255,255,0.8)';
     ctx.fillText(line.tiers[app.upgrades[line.id]], x, uy + 66);
   });
-  // 20-item strip: every item icon + short name across the garage floor
+  // 24-item strip: every item icon + short name across the garage floor
   ITEMS.forEach((item, i) => {
-    const x = 34 + i * 61, y = 686;
-    ctx.fillStyle = 'rgba(14,8,16,0.85)'; round_rect(ctx, x, y, 56, 66, 10); ctx.fill();
+    const x = 28 + i * 51.2, y = 686;
+    ctx.fillStyle = 'rgba(14,8,16,0.85)'; round_rect(ctx, x, y, 47, 66, 10); ctx.fill();
     ctx.strokeStyle = item.color; ctx.lineWidth = 2; ctx.stroke();
-    ctx.font = '900 27px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = item.color;
-    ctx.fillText(item.icon, x + 28, y + 25);
-    ctx.font = '800 10px system-ui, sans-serif'; ctx.fillStyle = '#fff';
-    ctx.fillText(item.short, x + 28, y + 51);
+    ctx.font = '900 24px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = item.color;
+    ctx.fillText(item.icon, x + 23.5, y + 25);
+    ctx.font = '800 9px system-ui, sans-serif'; ctx.fillStyle = '#fff';
+    ctx.fillText(item.short, x + 23.5, y + 51);
   });
   button(1120, 30, 130, 48, 'DONE →', () => { app.screen = app.garage_return || 'mode'; }, { size: 22 });
 }
 
+// minimap outline fitted preserving the track's true aspect (never gepeng)
+function draw_track_outline(track, x, y, w, h, line_width = 3.5) {
+  const aspect = track.map_aspect || 1;
+  let dw = w, dh = w / aspect;
+  if (dh > h) { dh = h; dw = h * aspect; }
+  const ox = x + (w - dw) / 2, oy = y + (h - dh) / 2;
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = line_width; ctx.lineJoin = 'round';
+  ctx.beginPath();
+  track.map.forEach(([mx, mz], j) => {
+    const px = ox + mx * dw, py = oy + mz * dh;
+    j === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+  });
+  ctx.closePath(); ctx.stroke();
+}
+
 function draw_track_select() {
   draw_backdrop(ctx, W, H, built_tracks[4], 1200, 0.35, app.time);
-  title_text('CHOOSE YOUR TRACK — 10 CIRCUITS', 60, 50, '#ffd92a');
-  built_tracks.forEach((track, i) => {
+  title_text('30 LAYOUTS — 10 TRACKS × 3 ROUTES', 44, 46, '#ffd92a');
+  // route selector: Forward / Reverse / Ashfall for every card below
+  ROUTE_VARIANTS.forEach((r, i) => {
+    button(370 + i * 190, 72, 176, 46, `${r.chip} · ${r.label.toUpperCase()}`,
+      () => { app.route = r.id; }, { selected: app.route === r.id, size: 21 });
+  });
+  const stored_medals = load_medals();
+  built_tracks.forEach((fwd, i) => {
+    const track = get_layout(i, app.route);
     const col = i % 5, row = Math.floor(i / 5);
-    const x = 28 + col * 248, y = 104 + row * 292, w = 236, h = 276;
+    const x = 28 + col * 248, y = 130 + row * 262, w = 236, h = 250;
     panel(x, y, w, h, 0.8);
-    // palette sky strip + minimap outline
-    const g = ctx.createLinearGradient(0, y, 0, y + 132);
+    const g = ctx.createLinearGradient(0, y, 0, y + 118);
     g.addColorStop(0, track.palette.sky_top); g.addColorStop(1, track.palette.sky_low);
-    ctx.fillStyle = g; round_rect(ctx, x + 12, y + 12, w - 24, 122, 12); ctx.fill();
-    ctx.strokeStyle = '#fff'; ctx.lineWidth = 4; ctx.lineJoin = 'round';
-    ctx.beginPath();
-    track.map.forEach(([mx, mz], j) => {
-      const px = x + 34 + mx * (w - 68), py = y + 22 + mz * 102;
-      j === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
-    });
-    ctx.closePath(); ctx.stroke();
-    ctx.font = '900 21px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = '#fff';
-    ctx.fillText(track.name.toUpperCase(), x + 14, y + 160);
-    ctx.font = '700 16px system-ui, sans-serif'; ctx.fillStyle = '#ffb02a';
-    ctx.fillText('⚠ ' + track.hazard_label, x + 14, y + 188);
-    ctx.font = '600 15px system-ui, sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.82)';
-    // wrap the biome line to the card width
-    const words = track.biome.split(' '); let line = '', ly = y + 216;
-    for (const word of words) {
-      if ((line + ' ' + word).trim().length > 27) { ctx.fillText(line.trim(), x + 14, ly); ly += 21; line = word; }
-      else line += ' ' + word;
-    }
-    ctx.fillText(line.trim(), x + 14, ly);
+    ctx.fillStyle = g; round_rect(ctx, x + 12, y + 12, w - 24, 106, 12); ctx.fill();
+    draw_track_outline(track, x + 22, y + 18, w - 44, 94);
+    ctx.font = '900 20px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = '#fff';
+    ctx.fillText(fwd.name.toUpperCase(), x + 14, y + 142);
+    ctx.font = '900 16px system-ui, sans-serif'; ctx.textAlign = 'right'; ctx.fillStyle = '#ffd92a';
+    ctx.fillText(route_chip(app.route), x + w - 14, y + 142);
+    ctx.textAlign = 'left';
+    ctx.font = '700 15px system-ui, sans-serif'; ctx.fillStyle = '#ffb02a';
+    ctx.fillText('⚠ ' + track.hazard_label, x + 14, y + 168);
+    const targets = medal_targets(TRACKS[i], app.route);
+    const held = stored_medals[track.layout_id];
+    ctx.font = '700 15px system-ui, sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.88)';
+    ctx.fillText(`🏅 gold ${targets.gold.toFixed(1)}s · silver ${targets.silver.toFixed(1)}s`, x + 14, y + 194);
+    ctx.fillText(`🔥 ${track.shortcut.name} gate 85°C${held ? ' · ' + held.toUpperCase() + ' held' : ''}`, x + 14, y + 220);
     if (mouse.x >= x && mouse.x <= x + w && mouse.y >= y && mouse.y <= y + h && mouse.clicked) {
-      sfx.click(); start_race(i);
+      sfx.click(); start_race(i, app.route);
     }
   });
-  button(60, 700, 180, 52, '← BACK', () => { app.screen = 'mode'; });
+  button(60, 712, 180, 52, '← BACK', () => { app.screen = 'mode'; });
+  ctx.font = '700 19px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  ctx.fillText('120 named corners · heat-gate shortcut on every track · weather rotates per race', W / 2 + 80, 738);
 }
 
 function draw_results() {
@@ -371,12 +428,12 @@ function draw_championship() {
   const champ = app.champ;
   title_text((champ ? champ.cup.name : 'Caldera Cup').toUpperCase() + ' — CHAMPIONSHIP', 66, 52, '#ffd92a');
   // standings left
-  panel(52, 116, 560, 8 * 58 + 64, 0.88);
+  panel(52, 116, 560, 8 * 54 + 64, 0.88);
   ctx.font = '900 27px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = '#ffb02a';
   ctx.fillText('STANDINGS', 84, 152);
   const rows = champ ? championship_standings(champ, app.champ_names || {}) : [];
   rows.forEach((row, i) => {
-    const y = 200 + i * 58;
+    const y = 198 + i * 54;
     ctx.font = '900 31px system-ui, sans-serif';
     ctx.fillStyle = i === 0 ? '#ffd92a' : '#fff';
     ctx.fillText(`${i + 1}`, 84, y);
@@ -386,11 +443,19 @@ function draw_championship() {
     ctx.fillText(`${row.points} pts${row.wins ? ' · ' + row.wins + '🏆' : ''}`, 580, y);
     ctx.textAlign = 'left';
   });
-  title_text(`10-TRACK CUP · RACE ${Math.min(10, (champ ? champ.race_index : 0) + 1)} OF 10`, 100, 24, '#ffd9a0');
-  // 10 track cards right with done/next state
+  title_text(`30 LAYOUTS · RACE ${Math.min(10, (champ ? champ.race_index : 0) + 1)} OF 10 · FWD/REV/ASH MIX`, 100, 24, '#ffd9a0');
+  // medal progress strip under the standings
+  const medals = app.shot_medals || medal_progress(load_medals());
+  panel(52, 640, 560, 52, 0.88);
+  ctx.font = '900 24px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = '#ffd92a';
+  ctx.fillText(`🏅 MEDALS ${medals.medals}/90`, 84, 667);
+  ctx.font = '800 22px system-ui, sans-serif'; ctx.fillStyle = '#fff';
+  ctx.fillText(`🥇${medals.gold}  🥈${medals.silver}  🥉${medals.bronze}  · 120 corners`, 330, 667);
+  // 10 layout cards right with route chip + done/next state
   const cup = champ ? champ.cup : CUPS[2];
   cup.tracks.forEach((ti, i) => {
-    const track = built_tracks[ti];
+    const route = cup_route(cup, i);
+    const track = get_layout(ti, route);
     const col = i % 2, row = Math.floor(i / 2);
     const x = 648 + col * 300, y = 122 + row * 104, w = 284, h = 94;
     const done = champ && i < champ.race_index, next = champ && i === champ.race_index;
@@ -399,15 +464,14 @@ function draw_championship() {
     const g = ctx.createLinearGradient(0, y, 0, y + 52);
     g.addColorStop(0, track.palette.sky_top); g.addColorStop(1, track.palette.sky_low);
     ctx.fillStyle = g; round_rect(ctx, x + 10, y + 8, w - 20, 44, 8); ctx.fill();
-    ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.lineJoin = 'round';
-    ctx.beginPath();
-    track.map.forEach(([mx, mz], j) => {
-      const px = x + 44 + mx * (w - 88), py = y + 13 + mz * 34;
-      j === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
-    });
-    ctx.closePath(); ctx.stroke();
-    ctx.font = '900 20px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = '#fff';
-    ctx.fillText(`R${i + 1} ${track.name}`, x + 14, y + 70);
+    draw_track_outline(track, x + 54, y + 11, w - 108, 38, 3);
+    // route chip on the outline strip
+    ctx.fillStyle = route === 'ashfall' ? '#9c7a5c' : route === 'reverse' ? '#5c8ce8' : '#37e8a8';
+    round_rect(ctx, x + 14, y + 14, 52, 26, 8); ctx.fill();
+    ctx.font = '900 16px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#141216';
+    ctx.fillText(route_chip(route), x + 40, y + 28);
+    ctx.font = '900 19px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = '#fff';
+    ctx.fillText(`R${i + 1} ${built_tracks[ti].name}`, x + 14, y + 70);
     ctx.font = '800 16px system-ui, sans-serif'; ctx.textAlign = 'right';
     ctx.fillStyle = done ? '#37e8a8' : next ? '#ffd92a' : 'rgba(255,255,255,0.7)';
     ctx.fillText(done ? '✓ DONE' : next ? '▶ NEXT' : '· soon', x + w - 14, y + 70);
@@ -419,8 +483,9 @@ function draw_championship() {
     title_text(winner && winner.id === 'you' ? '🏆 YOU WIN THE CUP!' : `🏆 ${winner ? winner.name : ''} WINS THE CUP`, 700, 44, '#ffd92a');
     button(W / 2 - 160, 730, 320, 54, 'MENU', () => { app.screen = 'title'; });
   } else if (champ) {
-    button(W / 2 - 220, 700, 440, 64, `RACE ${champ.race_index + 1} — ${built_tracks[cup.tracks[champ.race_index]].name.toUpperCase()} ▶`,
-      () => start_race(cup.tracks[champ.race_index]), { size: 26 });
+    const next_route = cup_route(cup, champ.race_index);
+    button(W / 2 - 260, 712, 520, 60, `RACE ${champ.race_index + 1} — ${built_tracks[cup.tracks[champ.race_index]].name.toUpperCase()} ${route_chip(next_route)} ▶`,
+      () => start_race(cup.tracks[champ.race_index], next_route), { size: 25 });
   }
 }
 
@@ -436,11 +501,13 @@ function draw_help() {
     ['ITEMS (Space)', 'Golden ? boxes. Leaders get defence, the tail gets comebacks.'],
     ['SLIPSTREAM', 'Sit in a rival\'s wake for free speed.'],
     ['SURVIVAL', 'The pyroclastic cloud eats last place. Never be last.'],
-    ['ELIMINATION', 'Last place is out every 25s. Outlast all 7 rivals.'],
+    ['30 LAYOUTS', '10 tracks × Forward / Reverse / Ashfall routes.'],
+    ['HEAT GATE', 'Cracked shortcut opens only at 85°C+. Pay heat, cut the corner.'],
+    ['WEATHER + MEDALS', '6 weathers rotate; time trial chases 90 medals.'],
     ['VERSUS', 'P2: WASD drive · Q drift · E item · R vent purge.'],
   ];
   lines.forEach(([k, v], i) => {
-    const y = 168 + i * 52;
+    const y = 164 + i * 48;
     ctx.font = '900 26px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = '#ffb02a';
     ctx.fillText(k, 240, y);
     ctx.font = '600 24px system-ui, sans-serif'; ctx.fillStyle = '#fff';
@@ -506,7 +573,11 @@ function step_app(dt) {
 
 // ---------- deterministic shot scenes ----------
 function setup_shot(name) {
-  if (name === 'garage') { app.screen = 'garage'; app.kart = 1; app.upgrades = { engine: 2, tires: 2, vent: 3 }; app.upgrade_points = 0; return; }
+  if (name === 'garage') {
+    app.screen = 'garage'; app.kart = 1; app.upgrades = { engine: 2, tires: 2, vent: 3 }; app.upgrade_points = 0;
+    app.shot_medals = { gold: 9, silver: 14, bronze: 14, medals: 37, total: 90 };
+    return;
+  }
   if (name === 'championship') {
     app.mode = 'grandprix'; app.champ = new_championship(2);
     const names = { you: 'YOU', rammer: 'BRUNO', apex: 'KEIKO', hoarder: 'IGNIS', sniper: 'VERA', blocker: 'OTTO', slipstreamer: 'NIA', risktaker: 'RUE' };
@@ -518,6 +589,7 @@ function setup_shot(name) {
       order.splice(order.indexOf('you'), 1); order.splice(r === 1 ? 1 : 0, 0, 'you');
       championship_apply_result(app.champ, order);
     }
+    app.shot_medals = { gold: 9, silver: 14, bronze: 14, medals: 37, total: 90 };
     app.screen = 'championship';
     return;
   }
@@ -526,25 +598,27 @@ function setup_shot(name) {
   app.mode = survival ? 'survival' : 'single';
   app.kart = 1; // Heat-Tank hero
   app.race = create_race({
-    track: built_tracks[survival ? 2 : 0], mode: app.mode, seed,
+    // cover: Caldera Rim forward, Clear Ash. survival: Cryo Ash Glacier in a
+    // Cryo Squall — a different biome/composition from the cover entirely.
+    track: built_tracks[survival ? 7 : 0], mode: app.mode, seed,
+    race_index: survival ? 4 : 0,
     laps: survival ? 99 : 3, player_kart: 1, upgrades: { engine: 2, tires: 2, vent: 3 },
   });
   const race = app.race, you = race.racers[0], L = race.track.length;
   race.countdown = 0; race.started = true; race.time = 74;
-  // stage on a straight with a gentle bend ahead so the ribbon, rivals and
-  // item boxes all sit inside the chase frame (cover: Caldera Rim straight
-  // before the -2 sweeper; survival: Magma Viaduct deck before the +5 kink)
-  you.z = L * (survival ? 1.325 : 1.4605);
-  you.x = 0.30; you.speed = 16800; you.temp = 99; you.lap = 2;
+  // stage inside a real bend so the ribbon visibly curves away (cover:
+  // Caldera Rim into the +4 Lava Lip; survival: Cryo Glacier -5 crevasse)
+  you.z = L * (survival ? 1.365 : 1.382);
+  you.x = survival ? -0.3 : 0.18; you.speed = 16800; you.temp = 99; you.lap = 2;
   you.drifting = true; you.drift_dir = 1; you.drift_charge = 2.4; you.steer_visual = 0.85;
   you.boost_time = 0.8; you.purge_anim = 0.34; you.position = 1;
   you.item = ITEMS.find(i => i.id === 'ventcharge');
-  // composition: one smaller rival ahead-left (lapped traffic, so POS 1/8
-  // stays honest), one farther ahead-right, and the nearest chaser behind-
-  // left inside the Vent Purge ring, spinning. The rest trail out of frame.
-  const gaps = survival ? [2800, -1300, 6200, -4200, -7600, -11800, -16500]
-                        : [3000, -1150, 6600, -4600, -8200, -12400, -17800];
-  const xs = [-0.45, -0.18, 0.52, 0.55, -0.6, 0.2, -0.35];
+  // composition: lapped traffic ahead (so POS 1/8 stays honest) — one rival
+  // centre, one farther right, and KEIKO just ahead-left caught sideways by
+  // the Vent Purge ring, spinning with her name plate up. Hero stays whole.
+  const gaps = survival ? [3800, 2300, 7800, -5400, -9000, -13400, -18800]
+                        : [4200, 2400, 8200, -5400, -9000, -13400, -18800];
+  const xs = [-0.3, -0.78, 0.55, 0.55, -0.6, 0.2, -0.35];
   race.racers.forEach((r, i) => {
     if (i === 0) return;
     // ahead rivals are a lap down: progress z sits one lap back, the renderer
@@ -555,8 +629,14 @@ function setup_shot(name) {
     r.steer_visual = (i % 2 ? -0.4 : 0.45);
     if (i === 2) { r.spin_time = 0.7; r.steer_visual = -0.9; } // caught by the purge ring
   });
-  if (survival) { race.cloud_z = you.z - 15000; app.shot_cloud = 0.92; }
-  else app.shot_cloud = 0.95;
+  if (survival) {
+    race.cloud_z = you.z - 6500; app.shot_cloud = 0.96;
+    // two rivals already swallowed: ALIVE 6, standings show the cloud's work
+    for (const i of [6, 7]) {
+      race.racers[i].finished = true; race.racers[i].eliminated = true;
+      race.racers[i].z = you.z - 24000 - i * 3000;
+    }
+  } else app.shot_cloud = 0.95;
   // item box row floating just ahead of the hero, clear of the ahead rival
   const seg_idx = Math.floor((you.z + 4300) / 200) % race.track.seg_count;
   race.track.segments[seg_idx].boxes = [{ x: -0.05, taken: 0 }, { x: 0.45, taken: 0 }, { x: 0.85, taken: 0 }];

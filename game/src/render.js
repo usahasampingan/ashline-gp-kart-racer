@@ -322,6 +322,12 @@ export function draw_race_view(ctx, vp, state, focus, time, fx) {
     void idx;
   }
   for (const hz of state.dropped) draw_list.push({ z: hz.z, kind: hz.kind, x: hz.x });
+  // heat-gate shortcut arch, wrapped into the focus lap window
+  if (track.shortcut) {
+    let gate_z = Math.floor(focus.z / track.length) * track.length + track.shortcut.entry_z;
+    if (gate_z < focus.z - track.length / 2) gate_z += track.length;
+    draw_list.push({ z: gate_z, kind: 'heatgate', x: track.shortcut.gate_x });
+  }
   // racer z is cumulative progress; wrap it into the focus racer's lap window
   // so lapped traffic physically ahead still renders ahead (and vice versa)
   const lap_len = track.length;
@@ -396,6 +402,27 @@ export function draw_race_view(ctx, vp, state, focus, time, fx) {
         ctx.beginPath();
         ctx.arc(s.x + (i - 2) * aw * 0.22, s.y - aw * 0.22 - (i % 2) * aw * 0.14, aw * 0.26, 0, 7); ctx.fill();
       }
+    } else if (item.kind === 'heatgate') {
+      // cracked shortcut arch: glows open-green at >=85°C, sealed red below
+      const gw = s.w * 0.62;
+      if (gw < 6) continue;
+      const open = focus.temp >= 85;
+      const glow = open ? '#37e8a8' : '#ff5a3a';
+      ctx.fillStyle = '#241a20';
+      ctx.fillRect(s.x - gw * 0.52, s.y - gw * 1.25, gw * 0.16, gw * 1.25);
+      ctx.fillRect(s.x + gw * 0.36, s.y - gw * 1.25, gw * 0.16, gw * 1.25);
+      ctx.fillRect(s.x - gw * 0.52, s.y - gw * 1.42, gw * 1.04, gw * 0.2);
+      ctx.strokeStyle = glow; ctx.lineWidth = Math.max(2, gw * 0.045);
+      ctx.strokeRect(s.x - gw * 0.36, s.y - gw * 1.22, gw * 0.72, gw * 1.22);
+      ctx.beginPath(); // crack zigzag across the lintel
+      ctx.moveTo(s.x - gw * 0.4, s.y - gw * 1.32); ctx.lineTo(s.x - gw * 0.12, s.y - gw * 1.22);
+      ctx.lineTo(s.x + gw * 0.08, s.y - gw * 1.36); ctx.lineTo(s.x + gw * 0.4, s.y - gw * 1.26);
+      ctx.stroke();
+      if (gw > 70) {
+        ctx.font = `900 ${Math.max(13, gw * 0.17)}px system-ui, sans-serif`;
+        ctx.textAlign = 'center'; ctx.fillStyle = glow;
+        ctx.fillText(open ? '85°C OPEN' : '85°C', s.x, s.y - gw * 1.58);
+      }
     } else if (item.kind === 'shard' || item.kind === 'lamp') {
       const sw = s.w * (item.kind === 'lamp' ? 0.16 : 0.5);
       if (sw < 3) continue;
@@ -440,11 +467,14 @@ export function draw_race_view(ctx, vp, state, focus, time, fx) {
     }
   }
 
-  // --- hero kart (the focus racer), big at bottom centre
-  const hero_w = W * 0.30;
+  // --- weather overlay: fog/ash/cryo/storm by visibility, hero stays clear
+  draw_weather_overlay(ctx, W, H, state, time);
+
+  // --- hero kart (the focus racer), whole inside the frame at bottom centre
+  const hero_w = W * 0.245;
   const hero_x = W / 2 + (focus.x - focus.x * 0.82) * W * 0.16;
   const bounce = Math.abs(Math.sin(time * 17)) * (focus.speed / focus.phys.top_speed) * H * 0.006;
-  const hero_y = H * 0.985 - bounce;
+  const hero_y = H * 0.962 - bounce;
   // vent purge shockwave ring
   if (focus.purge_anim > 0) {
     const t = 1 - focus.purge_anim / 0.55;
@@ -500,6 +530,48 @@ export function draw_race_view(ctx, vp, state, focus, time, fx) {
     ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
   }
   ctx.restore();
+}
+
+// Weather sight-lines: visibility < 1 lays fog over the far road; each of
+// the 6 weathers also throws its own particles (ash, embers, snow, static).
+function draw_weather_overlay(ctx, W, H, state, time) {
+  const vis = state.visibility ?? 1;
+  const id = state.weather ? state.weather.id : 'clear-ash';
+  if (vis < 0.98) {
+    const fog_colors = { ashfall: '109,98,90', 'sulfur-fog': '180,160,60',
+      'ember-rain': '120,70,40', 'cryo-squall': '200,230,244', 'storm-static': '90,80,140' };
+    const rgb = fog_colors[id] || '120,110,110';
+    const g = ctx.createLinearGradient(0, H * 0.18, 0, H * 0.78);
+    g.addColorStop(0, `rgba(${rgb},${(1 - vis) * 0.85})`);
+    g.addColorStop(0.55, `rgba(${rgb},${(1 - vis) * 0.42})`);
+    g.addColorStop(1, 'transparent');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  }
+  const rng = make_rng(Math.floor(time * 14) + 77);
+  if (id === 'ashfall' || id === 'sulfur-fog') {
+    ctx.fillStyle = id === 'ashfall' ? 'rgba(230,220,205,0.8)' : 'rgba(242,209,58,0.55)';
+    for (let i = 0; i < 130; i++) ctx.fillRect(rng() * W, rng() * H, 3.4, 3.4);
+  } else if (id === 'ember-rain') {
+    ctx.strokeStyle = 'rgba(255,140,42,0.85)'; ctx.lineWidth = 2.4;
+    for (let i = 0; i < 60; i++) {
+      const x = rng() * W, y = rng() * H;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 7, y + 22 + rng() * 18); ctx.stroke();
+    }
+  } else if (id === 'cryo-squall') {
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    for (let i = 0; i < 110; i++) {
+      ctx.beginPath(); ctx.arc(rng() * W, rng() * H, 2 + rng() * 2.6, 0, 7); ctx.fill();
+    }
+  } else if (id === 'storm-static') {
+    if (Math.sin(time * 2.7) > 0.93) { // lightning flash frames
+      ctx.fillStyle = 'rgba(220,210,255,0.28)'; ctx.fillRect(0, 0, W, H);
+    }
+    ctx.strokeStyle = 'rgba(200,168,255,0.7)'; ctx.lineWidth = 2;
+    for (let i = 0; i < 26; i++) {
+      const x = rng() * W, y = rng() * H * 0.6;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 8, y + 16); ctx.lineTo(x - 4, y + 30); ctx.stroke();
+    }
+  }
 }
 
 function draw_hazard(ctx, s, hz, time, state) {

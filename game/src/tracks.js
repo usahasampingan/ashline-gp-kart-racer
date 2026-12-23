@@ -1,7 +1,9 @@
-// tracks.js — the 10 ASHLINE GP circuits. Each track is a list of road pieces
-// (curve = bend strength, hill = climb, len = segment count) compiled into
-// pseudo-3D segments, plus its biome palette, signature hazard and the
-// off-track surface that punishes leaving the racing line.
+// tracks.js — 30 ASHLINE GP layouts: 10 circuits × 3 routes (Forward /
+// Reverse / Ashfall). Each track is a list of road pieces (curve = bend
+// strength, hill = climb, len = segment count) compiled into pseudo-3D
+// segments, plus its biome palette, signature hazard, 12 named corners,
+// a heat-gate shortcut and the off-track surface that punishes leaving
+// the racing line. 120 named corners, 90 time-trial medals, 10 shortcuts.
 import { clamp, lerp } from './rng.js';
 
 export const SEG_LEN = 200;          // world units per road segment
@@ -101,9 +103,218 @@ export const TRACKS = [
   },
 ];
 
+// ---------- 30 layouts: 10 tracks × forward / reverse / ashfall ----------
+export const ROUTE_VARIANTS = [
+  { id: 'forward', label: 'Forward', chip: 'FWD', blurb: 'The evacuation route as surveyed.' },
+  { id: 'reverse', label: 'Reverse', chip: 'REV', blurb: 'Every bend mirrored, every climb inverted.' },
+  { id: 'ashfall', label: 'Ashfall', chip: 'ASH', blurb: 'Locked ashfall weather: slick, hot, half-blind.' },
+];
+export const route_chip = route => (ROUTE_VARIANTS.find(r => r.id === route) || ROUTE_VARIANTS[0]).chip;
+export const LAYOUTS = TRACKS.flatMap(t => ROUTE_VARIANTS.map(r => ({
+  layout_id: `${t.id}:${r.id}`, track_id: t.id, route: r.id,
+  name: `${t.name} ${r.label}`, chip: r.chip,
+})));
+
+// Ashfall route conditions: measurable grip loss, faster heat build,
+// shorter sight lines, ash-slick surface off the line.
+export function ashfall_conditions() {
+  return { grip: 0.78, heat_rate: 1.35, visibility: 0.55, surface: 'ash-slick' };
+}
+const NORMAL_CONDITIONS = surface => ({ grip: 1, heat_rate: 1, visibility: 1, surface });
+
+// Reverse truly reverses: piece order flipped, bend direction mirrored,
+// climbs become descents — the racing line is the mirror of forward.
+export function reverse_layout(track) {
+  return {
+    ...track,
+    id: track.id + '-reverse', base_id: track.base_id || track.id, route: 'reverse',
+    name: track.name + ' Reverse',
+    hazard_label: track.hazard_label + ' (reverse)',
+    pieces: track.pieces.slice().reverse().map(([curve, hill, len]) => [-curve, -hill, len]),
+  };
+}
+
+// route_variant(track, route) -> the track def for that layout.
+export function route_variant(track, route = 'forward') {
+  if (track.route === route) return track;
+  const base = { ...track, base_id: track.base_id || track.id };
+  if (route === 'reverse') return reverse_layout(base);
+  if (route === 'ashfall') {
+    const cond = ashfall_conditions();
+    return {
+      ...base, id: base.id + '-ashfall', route: 'ashfall',
+      name: base.name + ' Ashfall', surface: cond.surface,
+      hazard_label: base.hazard_label + ' + ashfall',
+      palette: { ...base.palette, sky_mid: '#5c4a44', sky_low: '#9c7a5c', fog: '#6d625a',
+        ground: '#6d625a', ground_alt: '#7a6e63' },
+    };
+  }
+  return { ...base, route: 'forward' };
+}
+
+// ---------- 120 named corners: 12 per track, HUD-called, AI-braked ----------
+export const NAMED_CORNERS = {
+  'caldera-rim': ["DEADMAN'S BEND", 'CRATER KISS', 'LAVA LIP', 'WIDOWMAKER', 'ASH HAIRPIN',
+    'RIM RUNNER', 'SCORIA SWEEP', 'VENT VALVE', 'FALLING EDGE', 'EMBER ESSES',
+    'LAST LOOKOUT', 'PYROCLAST'],
+  'basalt-tunnel': ['TUBE SQUEEZE', 'COLUMN MAZE', 'DARK APEX', 'VENT ALLEY', 'HEXAGON',
+    'ECHO CHAMBER', 'BLACK RIBBON', 'STEAM GATE', 'COLLAPSE', 'GLOWWORM',
+    'PILLAR DANCE', 'MOUTH OF HELL'],
+  'magma-viaduct': ['BRIDGE OF SIGHS', 'LAVA LEAP', 'PILLAR SLALOM', 'MELTING POINT',
+    'RIVER BEND', 'GEYSER GATE', 'CRUST CRAWL', 'SPAN NINE', 'SPLASH ZONE',
+    'FURNACE ARCH', 'DROP DEAD', 'EMBER CROSSING'],
+  'ash-docks': ['CRANE SWING', 'CONTAINER CANYON', 'SLICK QUAY', 'FERRY TURN',
+    'RUST BUCKET', 'ASH SLIDE', 'GANTRY GAP', 'TIDE LOCK', 'BARREL ROLL',
+    'DOCKMASTER', 'GREY HARBOUR', 'LAST FERRY'],
+  'sulfur-flats': ['BRIMSTONE', 'GAS POCKET', 'YELLOW FEVER', 'VENT FIELD',
+    'ROTTEN EGG', 'FUMAROLE', 'ACID RAIN', 'STINK BOMB', 'GEOTHERMAL',
+    'SULFUR SLIDE', 'HOT SPRING', 'DEVILS BREATH'],
+  'obsidian-spiral': ['GLASS STAIRCASE', 'SHARD TURN', 'MIRROR MAZE', 'SPIRAL DOWN',
+    'BLACK ICE GLASS', 'CRACKED APEX', 'VIOLET VOID', 'RAZOR EDGE', 'HELIX',
+    'DARK PRISM', 'FALLING GLASS', 'CORE SAMPLE'],
+  'pumice-coast': ['FLOATING STONE', 'TIDE TURN', 'PUMICE RAFT', 'SALT SPRAY',
+    'ASH BEACH', 'WAVE CUT', 'DRIFTWOOD', 'FOAM LINE', 'COASTAL SCREE',
+    'SEA SMOKE', 'HARBOUR LIGHT', 'EBB AND FLOW'],
+  'cryo-glacier': ['BLUE ICE', 'ASH SNOW', 'CREVASSE', 'FROZEN VENT', 'GLACIER TONGUE',
+    'WHITEOUT', 'MELTWATER', 'ICE FALL', 'COLD SNAP', 'RIME RIBBON',
+    'THAW LINE', 'FROSTBITE'],
+  'ember-foundry': ['PISTON ALLEY', 'SLAG HEAP', 'CRUCIBLE', 'BELLOWS BEND',
+    'FOUNDRY GATE', 'MOLTEN POUR', 'ANVIL TURN', 'COKE OVEN', 'SPARK SHOWER',
+    'INGOT ROW', 'SMELTER SWEEP', 'QUENCH TANK'],
+  'stormspire-scar': ['LIGHTNING ROD', 'THUNDERHEAD', 'STATIC FIELD', 'RIDGE RUNNER',
+    'SCAR TISSUE', 'VOLT VAULT', 'STORM CELL', 'CHARGED AIR', 'SPIRE SHADOW',
+    'GROUND STRIKE', 'TEMPEST TURN', 'EYE OF ASH'],
+};
+
+// Corner anchor points sit on real bends: every |curve|>=2 piece is a named
+// corner, and the longest bends split into entry/apex pairs until there
+// are exactly 12. Severity = bend strength, direction = bend sign.
+function corner_anchors(track) {
+  const total = track.pieces.reduce((s, p) => s + p[2], 0);
+  let acc = 0;
+  const bends = [];
+  for (const [curve, , len] of track.pieces) {
+    if (Math.abs(curve) >= 2) bends.push({ at: acc / total, span: len / total, curve });
+    acc += len;
+  }
+  const anchors = bends.slice();
+  while (anchors.length < 12) {
+    anchors.sort((a, b) => b.span - a.span);
+    const big = anchors.shift();
+    anchors.push({ at: big.at, span: big.span / 2, curve: big.curve });
+    anchors.push({ at: big.at + big.span / 2, span: big.span / 2, curve: big.curve });
+  }
+  return anchors.sort((a, b) => a.at - b.at).slice(0, 12);
+}
+
+// named_corners(builtOrDef) -> 12 corners in driving order for its route.
+// Reverse drives the same 12 names backwards with mirrored directions.
+export function named_corners(track) {
+  const base_id = track.base_id || track.id.replace(/-(reverse|ashfall)$/, '');
+  const names = NAMED_CORNERS[base_id] || NAMED_CORNERS[track.id];
+  const def = TRACKS.find(t => t.id === base_id) || track;
+  const corners = corner_anchors(def).map((a, i) => ({
+    name: names[i], at: a.at, severity: Math.abs(a.curve),
+    direction: Math.sign(a.curve) || 1, track_id: base_id,
+  }));
+  if (track.route === 'reverse') {
+    return corners.slice().reverse().map(c => ({
+      ...c, at: 1 - c.at, direction: -c.direction,
+    })).sort((a, b) => a.at - b.at);
+  }
+  return corners;
+}
+
+// corner_callout(built, z): the next named corner inside callout range,
+// with distance and arrow — what the HUD shouts and the AI brakes for.
+export function corner_callout(built, z, range = 34000) {
+  const L = built.length;
+  const lap_z = ((z % L) + L) % L;
+  for (const c of built.corners) {
+    const dist = c.at * L - lap_z;
+    if (dist > 0 && dist <= range) {
+      return { ...c, distance: dist, arrow: c.direction > 0 ? '→' : '←',
+        label: `${c.name} ${c.direction > 0 ? '→' : '←'}` };
+    }
+  }
+  const first = built.corners[0];
+  const wrap_dist = first.at * L + L - lap_z;
+  return wrap_dist <= range
+    ? { ...first, distance: wrap_dist, arrow: first.direction > 0 ? '→' : '←',
+        label: `${first.name} ${first.direction > 0 ? '→' : '←'}` }
+    : null;
+}
+
+// ---------- 10 heat-gate shortcuts: pay 85°C to cut the corner ----------
+export const HEAT_GATE_TEMP = 85;
+export const SHORTCUT_NAMES = {
+  'caldera-rim': 'Crater Crack', 'basalt-tunnel': 'Service Tube',
+  'magma-viaduct': 'Broken Span', 'ash-docks': 'Ferry Ramp',
+  'sulfur-flats': 'Vent Chimney', 'obsidian-spiral': 'Glass Chute',
+  'pumice-coast': 'Tidal Causeway', 'cryo-glacier': 'Melt Tunnel',
+  'ember-foundry': 'Slag Conveyor', 'stormspire-scar': 'Lightning Scar',
+};
+// Entry/exit sit inside one checkpoint quarter, so the lap stays valid.
+// Reverse mirrors the gate to the other side of the road and lap.
+export function heat_gate_shortcut(built, racer) {
+  const gate = built.shortcut;
+  if (!gate) return { open: false, reason: 'no-gate' };
+  if (racer.temp < HEAT_GATE_TEMP) {
+    return { open: false, reason: 'too-cold', needs: HEAT_GATE_TEMP, gate };
+  }
+  return { open: true, gate, saves: gate.saves, heat_cost: gate.heat_cost };
+}
+function shortcut_for(def, length) {
+  const base_id = def.base_id || def.id;
+  const reverse = def.route === 'reverse';
+  const entry_frac = reverse ? 0.405 : 0.56;
+  const exit_frac = reverse ? 0.44 : 0.595;
+  return {
+    name: SHORTCUT_NAMES[base_id] || 'Heat Gate',
+    entry_frac, exit_frac, gate_x: reverse ? -0.72 : 0.72,
+    entry_z: entry_frac * length, exit_z: exit_frac * length,
+    saves: (exit_frac - entry_frac) * length,
+    min_heat: HEAT_GATE_TEMP, heat_cost: 15,
+  };
+}
+
+// ---------- 90 medals: bronze/silver/gold on all 30 layouts ----------
+// Targets derive from layout length + total bend severity; reverse runs
+// a touch slower (mirrored line), ashfall slower still (slick + hot).
+export function medal_targets(track, route = 'forward') {
+  const def = route_variant(track, route);
+  const total_len = def.pieces.reduce((s, p) => s + p[2], 0);
+  const length = total_len * 8 * SEG_LEN;
+  const severity = def.pieces.reduce((s, p) => s + Math.abs(p[0]) * p[2], 0) / total_len;
+  const route_factor = route === 'ashfall' ? 1.07 : route === 'reverse' ? 1.02 : 1;
+  const base = (length / 18200) * (1 + severity * 0.032) * route_factor;
+  return {
+    layout_id: `${def.base_id || def.id}:${route}`,
+    gold: base * 0.99, silver: base * 1.09, bronze: base * 1.22,
+  };
+}
+export function medal_for_time(time, targets) {
+  if (!time || time <= 0) return null;
+  if (time <= targets.gold) return 'gold';
+  if (time <= targets.silver) return 'silver';
+  if (time <= targets.bronze) return 'bronze';
+  return null;
+}
+export function all_medal_targets() {
+  return TRACKS.flatMap(t => ROUTE_VARIANTS.map(r => medal_targets(t, r.id)));
+}
+// stored: {layout_id: 'gold'|'silver'|'bronze'} -> progress out of 90
+export function medal_progress(stored = {}) {
+  const counts = { gold: 0, silver: 0, bronze: 0 };
+  for (const m of Object.values(stored)) if (counts[m] !== undefined) counts[m]++;
+  const layouts_done = counts.gold + counts.silver + counts.bronze;
+  return { ...counts, layouts_done, medals: layouts_done, total: 90 };
+}
+
 // Compile pieces into segments with cumulative elevation, item-box rows,
 // hazard placements and a 2D minimap outline (integrating the curve).
-export function build_track(track) {
+export function build_track(track, route = 'forward') {
+  track = route_variant(track, route);
   const segs = [];
   let y = 0;
   for (const [curve, hill, len0] of track.pieces) {
@@ -148,7 +359,19 @@ export function build_track(track) {
   const xs = pts.map(p => p[0]), zs = pts.map(p => p[1]);
   const minx = Math.min(...xs), maxx = Math.max(...xs), minz = Math.min(...zs), maxz = Math.max(...zs);
   const map = pts.map(([x, z]) => [(x - minx) / Math.max(1, maxx - minx), (z - minz) / Math.max(1, maxz - minz)]);
-  return { ...track, segments: segs, seg_count: total, length: total * SEG_LEN, map };
+  const length = total * SEG_LEN;
+  const built = {
+    ...track, segments: segs, seg_count: total, length, map,
+    map_aspect: Math.max(1, maxx - minx) / Math.max(1, maxz - minz),
+    layout_id: `${track.base_id || track.id}:${track.route || 'forward'}`,
+    conditions: track.route === 'ashfall' ? ashfall_conditions() : NORMAL_CONDITIONS(track.surface),
+    corners: named_corners(track),
+    shortcut: shortcut_for(track, length),
+  };
+  // mark the heat-gate segment so the renderer + director agree on it
+  const gate_idx = Math.floor(built.shortcut.entry_z / SEG_LEN) % total;
+  segs[gate_idx].heat_gate = built.shortcut;
+  return built;
 }
 
 export function segment_at(built, z) {
@@ -157,4 +380,4 @@ export function segment_at(built, z) {
   return built.segments[idx];
 }
 // top-speed fraction off line: ice is fast but treacherous, pumice floats
-export const OFFTRACK_DRAG = { ash: 0.55, basalt: 0.7, crust: 0.42, pumice: 0.58, ice: 0.88 };
+export const OFFTRACK_DRAG = { ash: 0.55, basalt: 0.7, crust: 0.42, pumice: 0.58, ice: 0.88, 'ash-slick': 0.46 };

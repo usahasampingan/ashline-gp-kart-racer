@@ -1,7 +1,9 @@
 // hud.js — race HUD built to survive a 480px thumbnail: huge POS / LAP,
-// a Core Heat gauge with the °C number, item slot, live minimap, standings.
+// a Core Heat gauge with the °C number, item slot, live minimap, standings,
+// weather + route badge and the named-corner callout.
 import { round_rect } from './render.js';
 import { clamp } from './rng.js';
+import { corner_callout, route_chip } from './tracks.js';
 
 const FONT = 'system-ui, "Segoe UI", sans-serif';
 function plate(ctx, x, y, w, h, alpha = 0.62) {
@@ -28,6 +30,23 @@ export function draw_hud(ctx, vp, state, focus, opts = {}) {
     `LAP ${Math.min(focus.lap, state.laps)}/${state.laps}`, 38 * u, 108 * u, 38 * u, '#ffd9a0');
   // minimap top-right
   draw_minimap(ctx, W - 196 * u, 16 * u, 178 * u, 178 * u, state, focus);
+  // weather + route badge, top centre — readable at thumbnail size
+  if (state.weather) {
+    const badge = `${state.weather.icon} ${state.weather.name.toUpperCase()} · ${route_chip(state.route)}`;
+    ctx.font = `900 ${27 * u}px ${FONT}`;
+    const bw = ctx.measureText(badge).width + 44 * u;
+    plate(ctx, W / 2 - bw / 2, 16 * u, bw, 52 * u, 0.72);
+    big_text(ctx, badge, W / 2, 43 * u, 27 * u, state.weather.color, 'center');
+  }
+  // named-corner callout: the next of the 120 corners, with its arrow
+  const callout = state.corner_callout || corner_callout(state.track, focus.z);
+  if (callout) {
+    const label = `⚠ ${callout.label}`;
+    ctx.font = `900 ${34 * u}px ${FONT}`;
+    const cw = ctx.measureText(label).width + 48 * u;
+    plate(ctx, W / 2 - cw / 2, 78 * u, cw, 58 * u, 0.66);
+    big_text(ctx, label, W / 2, 108 * u, 34 * u, '#ffd92a', 'center');
+  }
   // item slot bottom-left
   plate(ctx, 18 * u, H - 148 * u, 128 * u, 128 * u);
   if (focus.item) {
